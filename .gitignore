@@ -1,0 +1,8 @@
+__pycache__/
+.venv/
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+run/
+/plugin-build-tool.json

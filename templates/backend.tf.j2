@@ -1,0 +1,9 @@
+terraform {
+  backend "azurerm" {
+    resource_group_name  = {{ state.resource_group | hcl_string }}
+    storage_account_name = {{ state.account | hcl_string }}
+    container_name       = {{ state.container | hcl_string }}
+    key                  = {{ state.key | hcl_string }}
+    use_azuread_auth     = true
+  }
+}

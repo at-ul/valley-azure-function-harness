@@ -1,0 +1,56 @@
+module "function_app" {
+  source  = {{ module_source | hcl_string }}
+  name    = {{ values.compute.name | hcl_string }}
+  runtime = {{ values.compute.runtime | hcl_string }}
+
+  scale = {
+    memory_mb     = {{ values.compute.scale.memory_mb }}
+    max_instances = {{ values.compute.scale.max_instances }}
+  }
+
+  tags = {
+{% for key, value in values.tags.items() %}
+    {{ key }} = {{ value | hcl_string }}
+{% endfor %}
+  }
+
+  platform = {
+{% for key, value in platform.items() %}
+    {{ key }} = {{ value | hcl_string }}
+{% endfor %}
+  }
+
+{% if connections %}
+  connections = {
+{% for service, settings in connections.items() %}
+    {{ service }} = {
+{% for key, value in settings.items() %}
+      {{ key }} = {{ value | hcl_string }}
+{% endfor %}
+    }
+{% endfor %}
+  }
+{% else %}
+  connections = {}
+{% endif %}
+}
+
+output "function_id" {
+  value = module.function_app.function_id
+}
+
+output "function_hostname" {
+  value = module.function_app.function_hostname
+}
+
+output "runtime_identity_id" {
+  value = module.function_app.runtime_identity_id
+}
+
+output "runtime_principal_id" {
+  value = module.function_app.runtime_principal_id
+}
+
+output "connection_grants" {
+  value = module.function_app.connection_grants
+}

@@ -1,0 +1,230 @@
+pipeline:
+  name: Provision Azure Function
+  identifier: Provision_Azure_Function
+  projectIdentifier: ValleyBankInfra
+  orgIdentifier: Valley_Bank
+  tags: {}
+  variables:
+    - {name: application, type: String, value: '<+input>'}
+    - {name: dept, type: String, value: '<+input>'}
+    - {name: apmnum, type: String, value: '<+input>'}
+    - {name: owner, type: String, value: '<+input>'}
+    - {name: runtime, type: String, value: '<+input>'}
+    - {name: network_profile, type: String, value: '<+input>.default(valley-dev-private)'}
+    - {name: workload_type, type: String, value: '<+input>.default(unspecified)'}
+    - {name: memory_mb, type: String, value: '<+input>.default(2048)'}
+    - {name: max_instances, type: String, value: '<+input>.default(40)'}
+    - {name: blob_access, type: String, value: '<+input>'}
+    - {name: cosmos_access, type: String, value: '<+input>'}
+    - {name: mode, type: String, value: '<+input>'}
+  stages:
+    - stage:
+        name: Generate and provision
+        identifier: Function
+        type: IDP
+        delegateSelectors: [valley-idp-runner]
+        spec:
+          cloneCodebase: false
+          caching:
+            enabled: false
+            paths: []
+          platform:
+            os: Linux
+            arch: Amd64
+          runtime:
+            type: Docker
+            spec: {}
+          execution:
+            steps:
+              - step:
+                  name: Check out workflow and Jinja templates
+                  identifier: CloneHarness
+                  type: GitClone
+                  spec:
+                    connectorRef: Valley_GitHub
+                    repoName: valley-azure-function-harness
+                    cloneDirectory: harness-src
+                    build:
+                      type: branch
+                      spec:
+                        branch: main
+              - step:
+                  name: Check out Azure inventory and resource records
+                  identifier: CloneResources
+                  type: GitClone
+                  spec:
+                    connectorRef: Valley_GitHub
+                    repoName: valley-azure-function-resources
+                    cloneDirectory: resources-src
+                    build:
+                      type: branch
+                      spec:
+                        branch: main
+              - step:
+                  name: Check out the pinned Terraform module
+                  identifier: CloneModule
+                  type: GitClone
+                  spec:
+                    connectorRef: Valley_GitHub
+                    repoName: valley-azure-function-module
+                    cloneDirectory: module-src
+                    build:
+                      type: commitSha
+                      spec:
+                        commitSha: 79a863becd9ad3807b7bbb24bdecd7a221440e8d
+              - step:
+                  name: Print request JSON and render Terraform
+                  identifier: Generate
+                  type: Run
+                  spec:
+                    shell: Bash
+                    envVariables:
+                      APPLICATION: <+pipeline.variables.application>
+                      DEPT: <+pipeline.variables.dept>
+                      APMNUM: <+pipeline.variables.apmnum>
+                      OWNER: <+pipeline.variables.owner>
+                      RUNTIME: <+pipeline.variables.runtime>
+                      NETWORK_PROFILE: <+pipeline.variables.network_profile>
+                      WORKLOAD_TYPE: <+pipeline.variables.workload_type>
+                      MEMORY_MB: <+pipeline.variables.memory_mb>
+                      MAX_INSTANCES: <+pipeline.variables.max_instances>
+                      BLOB_ACCESS: <+pipeline.variables.blob_access>
+                      COSMOS_ACCESS: <+pipeline.variables.cosmos_access>
+                      MODE: <+pipeline.variables.mode>
+                    command: |-
+                      set -euo pipefail
+                      umask 077
+                      python3 -m venv run/venv
+                      run/venv/bin/pip -q install -r harness-src/requirements.txt
+                      run/venv/bin/python harness-src/scripts/codegen.py --inventory resources-src/azure/dev.json --module module-src --output run/config
+                      export FunctionName="$(jq -er '.compute.name' run/config/request.json)"
+                      export ModuleRevision="$(jq -er '.moduleRevision' run/config/manifest.json)"
+                    outputVariables:
+                      - name: FunctionName
+                      - name: ModuleRevision
+              - step:
+                  name: Validate generated Terraform
+                  identifier: Validate
+                  type: Run
+                  spec:
+                    shell: Bash
+                    command: |-
+                      set -euo pipefail
+                      bash harness-src/scripts/setup-terraform.sh
+                      source harness-src/scripts/terraform-env.sh
+                      terraform -chdir=run/config fmt
+                      terraform -chdir=run/config init -backend=false -input=false
+                      terraform -chdir=run/config validate -no-color
+              - step:
+                  name: Plan and show safe Terraform changes
+                  identifier: Plan
+                  type: Run
+                  timeout: 10m
+                  when:
+                    stageStatus: Success
+                    condition: <+pipeline.variables.mode> != "validate"
+                  spec:
+                    shell: Bash
+                    envVariables:
+                      ARM_TENANT_ID: cc9742cd-dcca-4219-abba-51ebf8d39cc6
+                      ARM_SUBSCRIPTION_ID: 8ae72343-7bab-4f48-88d0-294356d13348
+                    command: |-
+                      set -euo pipefail
+                      umask 077
+                      source harness-src/scripts/terraform-env.sh
+                      run/venv/bin/python harness-src/scripts/lifecycle.py network "$PWD/run/config"
+                      terraform -chdir=run/config init -reconfigure -input=false
+                      terraform -chdir=run/config plan -input=false -lock-timeout=5m -out=create.tfplan -no-color > run/plan.log 2>&1 || {
+                        grep -A8 -E '^Error:|^[[:space:]]+Status:' run/plan.log || true
+                        exit 1
+                      }
+                      run/venv/bin/python harness-src/scripts/lifecycle.py plan "$PWD/run/config"
+                      export Changes="$(jq -er '.changes | length' run/config/plan-summary.json)"
+                    outputVariables:
+                      - name: Changes
+              - step:
+                  name: Prepare generated files for GitHub
+                  identifier: PreparePlanRecord
+                  type: Run
+                  when:
+                    stageStatus: Success
+                    condition: <+pipeline.variables.mode> == "apply"
+                  spec:
+                    shell: Bash
+                    command: |-
+                      bash harness-src/scripts/prepare-publication.sh resources-src run/config plan
+              - step:
+                  name: Publish generated files and plan summary
+                  identifier: PublishPlanRecord
+                  type: DirectPush
+                  when:
+                    stageStatus: Success
+                    condition: <+pipeline.variables.mode> == "apply"
+                  spec:
+                    connectorType: Github
+                    connectorRef: Valley_GitHub
+                    organization: congr-atul-ations
+                    repository: valley-azure-function-resources
+                    codeDirectory: resources-src
+                    branch: main
+              - step:
+                  name: Apply the saved plan
+                  identifier: Apply
+                  type: Run
+                  timeout: 35m
+                  when:
+                    stageStatus: Success
+                    condition: <+pipeline.variables.mode> == "apply"
+                  spec:
+                    shell: Bash
+                    envVariables:
+                      ARM_TENANT_ID: cc9742cd-dcca-4219-abba-51ebf8d39cc6
+                      ARM_SUBSCRIPTION_ID: 8ae72343-7bab-4f48-88d0-294356d13348
+                    command: |-
+                      set -euo pipefail
+                      umask 077
+                      source harness-src/scripts/terraform-env.sh
+                      digest="$(jq -er '.sha256' run/config/plan-summary.json)"
+                      printf '%s  %s\n' "$digest" run/config/create.tfplan | sha256sum -c -
+                      terraform -chdir=run/config apply -input=false -lock-timeout=5m -no-color create.tfplan > run/apply.log 2>&1 || {
+                        grep -A8 -E '^Error:|^[[:space:]]+Status:' run/apply.log || true
+                        exit 1
+                      }
+                      grep -E 'Creation complete|Apply complete' run/apply.log
+              - step:
+                  name: Verify Azure and prepare the catalog resource
+                  identifier: Verify
+                  type: Run
+                  when:
+                    stageStatus: Success
+                    condition: <+pipeline.variables.mode> == "apply"
+                  spec:
+                    shell: Bash
+                    envVariables:
+                      ARM_TENANT_ID: cc9742cd-dcca-4219-abba-51ebf8d39cc6
+                      ARM_SUBSCRIPTION_ID: 8ae72343-7bab-4f48-88d0-294356d13348
+                      PIPELINE_EXECUTION_ID: <+pipeline.executionId>
+                    command: |-
+                      set -euo pipefail
+                      source harness-src/scripts/terraform-env.sh
+                      run/venv/bin/python harness-src/scripts/lifecycle.py verify "$PWD/run/config"
+                      export FunctionUrl="$(jq -er '"https://" + .functionHostname' run/config/provision-result.json)"
+                      bash harness-src/scripts/prepare-publication.sh resources-src run/config verified
+                      export ResourceDirectory="https://github.com/congr-atul-ations/valley-azure-function-resources/tree/main/resources/dev/$(jq -er '.application.name' run/config/request.json)"
+                    outputVariables:
+                      - name: FunctionUrl
+                      - name: ResourceDirectory
+              - step:
+                  name: Publish the verified Azure Function resource
+                  identifier: PublishResource
+                  type: DirectPush
+                  when:
+                    stageStatus: Success
+                    condition: <+pipeline.variables.mode> == "apply"
+                  spec:
+                    connectorType: Github
+                    connectorRef: Valley_GitHub
+                    organization: congr-atul-ations
+                    repository: valley-azure-function-resources
+                    codeDirectory: resources-src
+                    branch: main

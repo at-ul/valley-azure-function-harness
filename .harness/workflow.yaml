@@ -1,0 +1,196 @@
+apiVersion: harness.io/v1
+kind: Workflow
+type: infrastructure
+identifier: Valley_Azure_Function
+name: Create an Azure Function App
+owner: user:account/atul.tiwari@ahead.com
+orgIdentifier: Valley_Bank
+projectIdentifier: ValleyBankInfra
+spec:
+  output:
+    links:
+    - title: Pipeline execution and step logs
+      url: ${{ steps.provision.output.PipelineUrl }}
+  parameters:
+  - title: Function App
+    type: object
+    required:
+    - application
+    - dept
+    - apmnum
+    - owner
+    - runtime
+    properties:
+      application:
+        title: Application identifier
+        description: 3–20 lowercase letters, digits or hyphens. The workflow adds
+          the dev prefix and unique suffix.
+        type: string
+        pattern: ^[a-z][a-z0-9-]{1,18}[a-z0-9]$
+      dept:
+        title: Department code
+        type: string
+        pattern: ^[a-z][a-z0-9-]{1,22}[a-z0-9]$
+      apmnum:
+        title: Application portfolio ID
+        description: An APM identifier such as APM12345.
+        type: string
+        pattern: ^APM[0-9]{5,12}$
+      owner:
+        title: Harness catalog owner
+        description: Use the Harness team identifier or owner email for this resource.
+        type: string
+        pattern: ^[a-zA-Z][a-zA-Z0-9_@.:-]{2,80}$
+      runtime:
+        title: Runtime
+        type: string
+        enum:
+        - python
+        - node
+        enumNames:
+        - Python 3.12
+        - Node.js 22
+        default: python
+  - title: Networking and scale
+    type: object
+    required:
+    - network_profile
+    - workload_type
+    - memory_mb
+    - max_instances
+    properties:
+      network_profile:
+        title: Network profile
+        type: string
+        enum:
+        - valley-dev-private
+        enumNames:
+        - Valley development private network · West US 3
+        default: valley-dev-private
+        description: The private-endpoints subnet handles inbound access. The functions-egress
+          subnet handles outbound access. Both are in vnet-valley-idp-dev. The run
+          shows the resolved subnet and DNS zone IDs.
+      workload_type:
+        title: Primary trigger in your application code
+        type: string
+        enum:
+        - http
+        - timer
+        - event
+        enumNames:
+        - HTTP
+        - Timer
+        - Event or queue
+        description: Records the intended workload for operators. Your deployment
+          defines the actual trigger and bindings.
+      memory_mb:
+        title: Memory per instance
+        type: string
+        enum:
+        - '512'
+        - '2048'
+        - '4096'
+        enumNames:
+        - 512 MB
+        - 2048 MB
+        - 4096 MB
+        default: '2048'
+        description: Choose the memory your code needs on each Flex Consumption instance.
+      max_instances:
+        title: Maximum on-demand instances per scale group
+        type: string
+        enum:
+        - '40'
+        - '60'
+        - '100'
+        enumNames:
+        - 40 instances
+        - 60 instances
+        - 100 instances
+        default: '40'
+        description: Choose a ceiling that accounts for expected demand and downstream
+          capacity. Azure regional quotas also apply.
+  - title: Access to existing Azure resources
+    type: object
+    required:
+    - blob_access
+    - cosmos_access
+    properties:
+      blob_access:
+        title: Blob Storage container
+        description: Optional application data access via the Function App managed
+          identity.
+        type: string
+        enum:
+        - none
+        - dev-team-blob:read
+        - dev-team-blob:write
+        enumNames:
+        - No access
+        - Team data container (read)
+        - Team data container (read and write)
+        default: none
+      cosmos_access:
+        title: Cosmos DB for NoSQL container
+        description: Optional application data access via the Function App managed
+          identity.
+        type: string
+        enum:
+        - none
+        - dev-team-cosmos:read
+        - dev-team-cosmos:write
+        enumNames:
+        - No access
+        - Application items container (read)
+        - Application items container (read and write)
+        default: none
+  - title: Run the workflow
+    type: object
+    required:
+    - mode
+    properties:
+      mode:
+        title: Action
+        type: string
+        enum:
+        - validate
+        - plan
+        - apply
+        enumNames:
+        - Validate generated configuration
+        - Show Terraform plan
+        - Provision and verify
+        default: validate
+      token:
+        title: Harness authentication
+        type: string
+        ui:widget: password
+        ui:field: HarnessAuthToken
+  steps:
+  - id: provision
+    name: Run the Azure Function provisioning pipeline
+    action: trigger:harness-custom-pipeline
+    input:
+      url: https://app.harness.io/ng/account/0Z0vv0uwRoax_oZ62jBFfg/module/idp-admin/orgs/Valley_Bank/projects/ValleyBankInfra/pipelines/Provision_Azure_Function/pipeline-studio/?storeType=INLINE
+      apikey: ${{ parameters.token }}
+      showOutputVariables: true
+      inputset:
+        application: ${{ parameters.application }}
+        dept: ${{ parameters.dept }}
+        apmnum: ${{ parameters.apmnum }}
+        owner: ${{ parameters.owner }}
+        runtime: ${{ parameters.runtime }}
+        network_profile: ${{ parameters.network_profile }}
+        workload_type: ${{ parameters.workload_type }}
+        memory_mb: ${{ parameters.memory_mb }}
+        max_instances: ${{ parameters.max_instances }}
+        blob_access: ${{ parameters.blob_access }}
+        cosmos_access: ${{ parameters.cosmos_access }}
+        mode: ${{ parameters.mode }}
+metadata:
+  description: Provision a private development Azure Function App and optionally grant
+    its managed identity access to approved Blob and Cosmos DB containers.
+  tags:
+  - azure
+  - terraform
+  - infrastructure
