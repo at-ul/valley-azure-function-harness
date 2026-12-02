@@ -15,7 +15,6 @@ if [[ "$request" != "$attempt" ]]; then
   feature="$feature-$attempt"
 fi
 destination="resources/$target/$app/resource.tf"
-identity=(-c user.name='ValleyBankInfra Harness' -c user.email='valleybankinfra-harness@users.noreply.github.com')
 
 case "$phase" in
   name)
@@ -39,7 +38,12 @@ case "$phase" in
     fi
     git -C "$repo" show "$feature_sha:$destination" | cmp - "$config/resource.tf"
     git -C "$repo" switch -C "$target" "$base"
-    git -C "$repo" "${identity[@]}" merge --no-ff -m "Merge IDP request $request for $target" "$feature_sha"
+    # Direct Push commits the staged files. Leave MERGE_HEAD in place so its
+    # commit records both the environment tip and the published feature.
+    git -C "$repo" -c user.name='ValleyBankInfra Harness' \
+      -c user.email='valleybankinfra-harness@users.noreply.github.com' \
+      merge --no-ff --no-commit "$feature_sha"
+    git -C "$repo" diff --cached --quiet -- . ":(exclude)$destination"
     ;;
   *)
     printf 'Unknown publication phase: %s\n' "$phase" >&2
