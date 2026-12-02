@@ -158,11 +158,7 @@ def render(args):
         inputs = {field: os.environ.get(field.upper()) for field in BASE_FIELDS}
         inputs.update({field: value for field in OPTIONAL_FIELDS if (value := os.environ.get(field.upper()))})
     target = select(inputs.get("environment", "dev"), ENVIRONMENTS, "environment")
-    request_id = inputs.get("request_id")
-    if request_id:
-        match(request_id, r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}", "IDP request ID")
-    if inputs["mode"] == "apply" and not request_id:
-        raise ValueError("Provisioning requires an IDP request ID.")
+    request_id = match(inputs.get("request_id"), r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}", "Harness request ID")
     inventory_path = args.resources / "azure" / f"{target}.json"
     if not inventory_path.is_file():
         raise ValueError(f"Azure inventory for {target} has not been onboarded.")
@@ -176,8 +172,8 @@ def render(args):
     module_source = f"git::{MODULE_URL}?ref={module_sha}"
     args.output.mkdir(parents=True, exist_ok=True)
     args.evidence.mkdir(parents=True, exist_ok=True)
-    if request_id:
-        values["requestId"] = request_id
+    values["requestId"] = request_id
+    values["terraformFile"] = f"{request_id}.tf"
     write_json(args.evidence / "request.json", values)
     write_json(args.evidence / "manifest.json", {
         "moduleSource": module_source,
@@ -201,7 +197,7 @@ def render(args):
         lstrip_blocks=True,
     )
     environment.filters["hcl_string"] = hcl_string
-    output = args.output / "resource.tf"
+    output = args.output / values["terraformFile"]
     output.write_text(environment.get_template(RESOURCE_TEMPLATE).render(
         values=values,
         module_source=module_source,

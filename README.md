@@ -14,19 +14,20 @@ contains the reusable Azure Function module.
 
 1. Harness checks out the GitOps resources branch selected in the form
    (`dev`, `stage`, or `prod`), the workflow tooling, and the pinned module.
-2. The Generate step logs the request, Jinja template, rendered `resource.tf`,
+2. The Generate step logs the request, Jinja template, rendered `<request-id>.tf`,
    and module source. Terraform uses the existing `terraform/backend.tf`,
    `terraform/providers.tf`, and `terraform/outputs.tf` from that branch.
 3. Terraform validates the app workspace. Plan and Provision use the dedicated
    Azure VM identity and the selected environment's Azure inventory. State
    remains keyed by environment and application.
 4. During Provision, after the create-only plan passes, the pipeline publishes
-   `resources/<environment>/<application>/resource.tf` to
+   `resources/<environment>/<application>/requests/<request-id>/<request-id>.tf` to
    `idp/<environment>/<request-id>-<attempt-id>` and merges into the same
    environment branch. The connector uses ordinary non-force pushes, so a
    concurrent target update causes the request to stop and replan on retry.
    When Harness does not pass the IDP task ID, the pipeline execution ID
-   supplies the identifier on its own.
+   supplies the identifier for both the branch and filename. Each request
+   has its own directory, and Terraform runs with the file for that request.
 5. After Git publication, Terraform applies the exact saved plan and verifies
    the resulting app, private endpoint, and grants. Request, plan, and
    verification evidence is available in the pipeline step logs.

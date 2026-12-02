@@ -14,18 +14,22 @@ feature="idp/$target/$request"
 if [[ "$request" != "$attempt" ]]; then
   feature="$feature-$attempt"
 fi
-destination="resources/$target/$app/resource.tf"
+filename="$request.tf"
+destination="resources/$target/$app/requests/$request/$filename"
 
 case "$phase" in
   name)
     printf '%s\n' "$feature"
+    ;;
+  path)
+    printf '%s\n' "$destination"
     ;;
   feature)
     base=$(git -C "$repo" rev-parse --verify HEAD)
     printf '%s\n' "$base" > "$evidence/base-commit"
     git -C "$repo" switch --create "$feature"
     mkdir -p "$repo/${destination%/*}"
-    cp -- "$config/resource.tf" "$repo/$destination"
+    cp -- "$config/$filename" "$repo/$destination"
     printf '%s\n' "$feature"
     ;;
   merge)
@@ -36,7 +40,7 @@ case "$phase" in
       printf 'The published feature must descend from the selected branch and change only %s.\n' "$destination" >&2
       exit 1
     fi
-    git -C "$repo" show "$feature_sha:$destination" | cmp - "$config/resource.tf"
+    git -C "$repo" show "$feature_sha:$destination" | cmp - "$config/$filename"
     git -C "$repo" switch -C "$target" "$base"
     # Direct Push commits the staged files. Leave MERGE_HEAD in place so its
     # commit records both the environment tip and the published feature.
