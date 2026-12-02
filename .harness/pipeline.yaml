@@ -101,7 +101,10 @@ pipeline:
                       umask 077
                       python3 -m venv run/venv
                       run/venv/bin/pip -q install -r harness-src/requirements.txt
-                      if [ "$REQUEST_ID" = unavailable ]; then unset REQUEST_ID; fi
+                      if [ "${REQUEST_ID:-unavailable}" = unavailable ]; then
+                        export REQUEST_ID="$PIPELINE_EXECUTION_ID"
+                        printf 'Using pipeline execution %s as the request identifier.\n' "$REQUEST_ID"
+                      fi
                       run/venv/bin/python harness-src/scripts/codegen.py --resources resources-src --module module-src --output run/config --evidence run/evidence
                       printf '%s\n' "Onboarded Terraform files from $ENVIRONMENT:"
                       for file in backend.tf providers.tf outputs.tf; do
@@ -110,7 +113,7 @@ pipeline:
                       done
                       export FunctionName="$(jq -er '.compute.name' run/evidence/request.json)"
                       export ModuleRevision="$(jq -er '.moduleRevision' run/evidence/manifest.json)"
-                      export FeatureBranch="idp/$ENVIRONMENT/${REQUEST_ID:-validation}-$PIPELINE_EXECUTION_ID"
+                      export FeatureBranch="$(bash harness-src/scripts/prepare-publication.sh resources-src run/config run/evidence name "$PIPELINE_EXECUTION_ID")"
                     outputVariables:
                       - name: FunctionName
                       - name: ModuleRevision

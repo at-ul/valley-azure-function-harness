@@ -10,11 +10,17 @@ target=$(jq -er '.environment | select(. == "dev" or . == "stage" or . == "prod"
 app=$(jq -er '.application.name | select(test("^[a-z][a-z0-9-]{1,18}[a-z0-9]$"))' "$evidence/request.json")
 request=$(jq -er '.requestId | select(test("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"))' "$evidence/request.json")
 [[ "$attempt" =~ ^[A-Za-z0-9_-]{1,64}$ ]]
-feature="idp/$target/$request-$attempt"
+feature="idp/$target/$request"
+if [[ "$request" != "$attempt" ]]; then
+  feature="$feature-$attempt"
+fi
 destination="resources/$target/$app/resource.tf"
 identity=(-c user.name='ValleyBankInfra Harness' -c user.email='valleybankinfra-harness@users.noreply.github.com')
 
 case "$phase" in
+  name)
+    printf '%s\n' "$feature"
+    ;;
   feature)
     base=$(git -C "$repo" rev-parse --verify HEAD)
     printf '%s\n' "$base" > "$evidence/base-commit"

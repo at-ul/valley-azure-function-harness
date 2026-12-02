@@ -25,6 +25,8 @@ contains the reusable Azure Function module.
    `idp/<environment>/<request-id>-<attempt-id>` and merges into the same
    environment branch. The connector uses ordinary non-force pushes, so a
    concurrent target update causes the request to stop and replan on retry.
+   When Harness does not pass the IDP task ID, the pipeline execution ID
+   supplies the identifier on its own.
 5. After Git publication, Terraform applies the exact saved plan and verifies
    the resulting app, private endpoint, and grants. Request, plan, and
    verification evidence is available in the pipeline step logs.
