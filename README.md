@@ -17,7 +17,8 @@ contains the reusable Azure Function module.
 2. The Generate step logs the request, Jinja template, rendered `<request-id>.tf`,
    and module source. Terraform uses the existing `terraform/backend.tf`,
    `terraform/providers.tf`, and `terraform/outputs.tf` from that branch.
-3. Terraform validates the app workspace. Plan and Provision use the dedicated
+3. Terraform validates the app workspace and prints its plain-text plan in the
+   Harness step log. Plan and Provision use the dedicated
    Azure VM identity and the selected environment's Azure inventory. State
    remains keyed by environment and application.
 4. During Provision, after the create-only plan passes, the pipeline publishes
@@ -56,8 +57,9 @@ The delegate's registration token stays on the VM.
 
 ## Team inputs and platform defaults
 
-Teams choose the runtime, workload intent, approved network profile, instance
-memory, on-demand scale ceiling, and optional Blob or Cosmos container access.
+Teams choose the approved subscription and resource group, runtime, workload
+intent, network profile, instance memory, and optional Blob or Cosmos
+container access. The platform sets the on-demand scale ceiling to 40.
 The dev profile is West US 3 and resolves to an inbound private endpoint,
 a separate Flex-delegated outbound subnet, and the platform private DNS zone.
 The request log records the resolved IDs and the Azure plan uses those values.
