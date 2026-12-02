@@ -1,4 +1,5 @@
 {
+  "environment": "dev",
   "application": "payments-demo",
   "dept": "platform",
   "apmnum": "APM12345",

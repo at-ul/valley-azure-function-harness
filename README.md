@@ -12,28 +12,26 @@ contains the reusable Azure Function module.
 
 ## Execution
 
-1. Harness clones this repository, the Azure resources repository, and the
-   module revision pinned in `module-revision.txt` through the project GitHub
-   connector. The generator reads the platform inventory from the Azure
-   resources checkout.
-2. The form inputs become a versioned `request.json`. Jinja renders the
-   Terraform backend, providers, and module call as native `.tf` files. The
-   Generate step prints the request, templates, rendered files and exact
-   Terraform module source.
-3. Validate initializes the provider and module dependencies and validates
-   the generated Terraform root. Plan and Provision modes use the dedicated
-   Azure runner VM managed identity and Entra-authenticated Blob state.
-4. The Plan step lists Terraform actions and resource addresses in the run
-   logs. In Provision mode the pipeline publishes the generated configurations
-   and `plan-summary.json` to the Azure resources repository, then checks the
-   saved plan's hash and applies that same plan.
-5. The workflow verifies ARM configuration, the private endpoint and the
-   selected role assignments. It publishes `provision-result.json` and
-   `catalog-info.yaml` under `resources/dev/<application>/`.
+1. Harness checks out the GitOps resources branch selected in the form
+   (`dev`, `stage`, or `prod`), the workflow tooling, and the pinned module.
+2. The Generate step logs the request, Jinja template, rendered `resource.tf`,
+   and module source. Terraform uses the existing `terraform/backend.tf`,
+   `terraform/providers.tf`, and `terraform/outputs.tf` from that branch.
+3. Terraform validates the app workspace. Plan and Provision use the dedicated
+   Azure VM identity and the selected environment's Azure inventory. State
+   remains keyed by environment and application.
+4. During Provision, after the create-only plan passes, the pipeline publishes
+   `resources/<environment>/<application>/resource.tf` to
+   `idp/<environment>/<request-id>-<attempt-id>` and merges into the same
+   environment branch. The connector uses ordinary non-force pushes, so a
+   concurrent target update causes the request to stop and replan on retry.
+5. After Git publication, Terraform applies the exact saved plan and verifies
+   the resulting app, private endpoint, and grants. Request, plan, and
+   verification evidence is available in the pipeline step logs.
 
-The catalog descriptor records infrastructure ownership. The module creates
-the Function App hosting resource. Function code deployment and application
-runtime data-plane testing are separate from provisioning.
+The Azure lab currently onboards only `dev`. Requests for `stage` or `prod`
+stop when that environment's inventory is absent. Function code deployment
+and runtime data-plane testing are separate from infrastructure provisioning.
 
 ## Files
 
