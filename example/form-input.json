@@ -1,5 +1,7 @@
 {
   "environment": "dev",
+  "subscription_id": "8ae72343-7bab-4f48-88d0-294356d13348",
+  "resource_group": "rg-valley-idp-dev",
   "request_id": "ae0206e1-506d-452e-bad2-2e6039480db0",
   "application": "payments-demo",
   "dept": "platform",
@@ -11,6 +13,5 @@
   "mode": "validate",
   "network_profile": "valley-dev-private",
   "workload_type": "http",
-  "memory_mb": "2048",
-  "max_instances": "40"
+  "memory_mb": "2048"
 }

@@ -13,11 +13,15 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE_URL = "https://github.com/congr-atul-ations/valley-azure-function-module.git"
-BASE_FIELDS = ("application", "dept", "apmnum", "owner", "runtime", "blob_access", "cosmos_access", "mode")
-OPTIONAL_FIELDS = ("environment", "request_id", "network_profile", "workload_type", "memory_mb", "max_instances")
+BASE_FIELDS = (
+    "application", "dept", "apmnum", "owner", "runtime",
+    "subscription_id", "resource_group", "blob_access", "cosmos_access", "mode",
+)
+OPTIONAL_FIELDS = ("environment", "request_id", "network_profile", "workload_type", "memory_mb")
 FIELDS = BASE_FIELDS + OPTIONAL_FIELDS
 ENVIRONMENTS = ("dev", "stage", "prod")
 RESOURCE_TEMPLATE = "resource.tf.j2"
+DEFAULT_MAX_INSTANCES = 40
 
 
 def read_json(path):
@@ -55,6 +59,8 @@ def normalize(inputs, inventory):
     target = select(inputs.get("environment", "dev"), ENVIRONMENTS, "environment")
     if inventory.get("environment") != target:
         raise ValueError(f"Azure inventory for {target} is unavailable or belongs to another environment.")
+    subscription_id = select(inputs["subscription_id"], (inventory["subscription_id"],), "Azure subscription")
+    resource_group = select(inputs["resource_group"], (inventory["resource_group_name"],), "Azure resource group")
     runtime = select(inputs["runtime"], ("python", "node"), "runtime")
     network_profile = select(
         inputs.get("network_profile", inventory["network_profile"]),
@@ -65,10 +71,7 @@ def normalize(inputs, inventory):
         inputs.get("workload_type", "unspecified"), ("http", "timer", "event", "unspecified"), "workload_type"
     )
     memory_mb = int(select(inputs.get("memory_mb", "2048"), ("512", "2048", "4096"), "memory_mb"))
-    max_instances = int(select(inputs.get("max_instances", "40"), ("40", "60", "100"), "max_instances"))
-
-
-    rg_id = f"/subscriptions/{inventory['subscription_id']}/resourceGroups/{inventory['resource_group_name']}"
+    rg_id = f"/subscriptions/{subscription_id}/resourceGroups/{resource_group}"
     network = f"{rg_id}/providers/Microsoft.Network"
     storage = f"{rg_id}/providers/Microsoft.Storage/storageAccounts"
     db = inventory["cosmos"]
@@ -78,13 +81,14 @@ def normalize(inputs, inventory):
     cosmos_scope = f"{cosmos_account}/dbs/{db['database']}/colls/{db['container']}"
     blob_access = select(inputs["blob_access"], ("none", f"{blob['alias']}:read", f"{blob['alias']}:write"), "blob_access")
     cosmos_access = select(inputs["cosmos_access"], ("none", f"{db['alias']}:read", f"{db['alias']}:write"), "cosmos_access")
-    suffix = hashlib.sha256(f"{inventory['subscription_id']}/{target}/{app}".encode()).hexdigest()[:9]
+    suffix = hashlib.sha256(f"{subscription_id}/{target}/{app}".encode()).hexdigest()[:9]
     values = {
         "schemaVersion": "1.1",
         "requestType": "create",
         "workflow": "azure-functions",
         "mode": mode,
         "environment": target,
+        "azure": {"subscriptionId": subscription_id, "resourceGroup": resource_group},
         "application": {"name": app, "owner": owner},
         "tags": {"dept": dept, "apmnum": apmnum, "app": app, "environment": target, "managed-by": "harness-idp"},
         "compute": {
@@ -93,7 +97,7 @@ def normalize(inputs, inventory):
             "runtimeVersion": {"python": "3.12", "node": "22"}[runtime],
             "hostingPlan": "FC1",
             "workloadType": workload_type,
-            "scale": {"memory_mb": memory_mb, "max_instances": max_instances},
+            "scale": {"memory_mb": memory_mb, "max_instances": DEFAULT_MAX_INSTANCES},
         },
         "services": {
             "applicationInsights": {
@@ -106,7 +110,7 @@ def normalize(inputs, inventory):
     }
     platform = {
         "resource_group_id": rg_id,
-        "resource_group_name": inventory["resource_group_name"],
+        "resource_group_name": resource_group,
         "location": inventory["location"],
         "host_storage_id": f"{storage}/{inventory['host_storage']}",
         "insights_name": inventory["insights_name"],
@@ -137,13 +141,13 @@ def normalize(inputs, inventory):
         connections["cosmos"] = {
             "account_id": cosmos_account,
             "account_name": db["account"],
-            "resource_group": inventory["resource_group_name"],
+            "resource_group": resource_group,
             "database": db["database"],
             "container": db["container"],
             "access": access,
         }
     state = {
-        "resource_group": inventory["resource_group_name"],
+        "resource_group": resource_group,
         "account": inventory["state_storage"],
         "container": inventory["state_container"],
         "key": f"azure-functions/{target}/{app}.tfstate",
@@ -178,7 +182,7 @@ def render(args):
     write_json(args.evidence / "manifest.json", {
         "moduleSource": module_source,
         "moduleRevision": module_sha,
-        "subscriptionId": inventory["subscription_id"],
+        "subscriptionId": values["azure"]["subscriptionId"],
         "tenantId": inventory["tenant_id"],
         "state": state,
     })

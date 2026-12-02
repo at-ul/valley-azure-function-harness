@@ -17,6 +17,8 @@ spec:
     required:
     - application
     - environment
+    - subscription_id
+    - resource_group
     - dept
     - apmnum
     - owner
@@ -36,6 +38,22 @@ spec:
         - Staging
         - Production
         default: dev
+      subscription_id:
+        title: Azure subscription
+        description: Select the approved subscription for this Function App.
+        type: string
+        enum:
+        - 8ae72343-7bab-4f48-88d0-294356d13348
+        enumNames:
+        - Azure Lab Subscription - Atul Tiwari
+      resource_group:
+        title: Resource group
+        description: Select the existing resource group for this Function App.
+        type: string
+        enum:
+        - rg-valley-idp-dev
+        enumNames:
+        - rg-valley-idp-dev · West US 3
       application:
         title: Application identifier
         description: 3–20 lowercase letters, digits or hyphens. The workflow adds
@@ -66,13 +84,12 @@ spec:
         - Python 3.12
         - Node.js 22
         default: python
-  - title: Networking and scale
+  - title: Networking and memory
     type: object
     required:
     - network_profile
     - workload_type
     - memory_mb
-    - max_instances
     properties:
       network_profile:
         title: Network profile
@@ -111,20 +128,6 @@ spec:
         - 4096 MB
         default: '2048'
         description: Choose the memory your code needs on each Flex Consumption instance.
-      max_instances:
-        title: Maximum on-demand instances per scale group
-        type: string
-        enum:
-        - '40'
-        - '60'
-        - '100'
-        enumNames:
-        - 40 instances
-        - 60 instances
-        - 100 instances
-        default: '40'
-        description: Choose a ceiling that accounts for expected demand and downstream
-          capacity. Azure regional quotas also apply.
   - title: Access to existing Azure resources
     type: object
     required:
@@ -191,6 +194,8 @@ spec:
       showOutputVariables: true
       inputset:
         environment: ${{ parameters.environment }}
+        subscription_id: ${{ parameters.subscription_id }}
+        resource_group: ${{ parameters.resource_group }}
         request_id: ${{ context.task.id }}
         application: ${{ parameters.application }}
         dept: ${{ parameters.dept }}
@@ -200,7 +205,6 @@ spec:
         network_profile: ${{ parameters.network_profile }}
         workload_type: ${{ parameters.workload_type }}
         memory_mb: ${{ parameters.memory_mb }}
-        max_instances: ${{ parameters.max_instances }}
         blob_access: ${{ parameters.blob_access }}
         cosmos_access: ${{ parameters.cosmos_access }}
         mode: ${{ parameters.mode }}

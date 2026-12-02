@@ -6,6 +6,8 @@ pipeline:
   tags: {}
   variables:
     - {name: environment, type: String, value: '<+input>.default(dev).allowedValues(dev,stage,prod)'}
+    - {name: subscription_id, type: String, value: '<+input>'}
+    - {name: resource_group, type: String, value: '<+input>'}
     - {name: request_id, type: String, value: '<+input>.default(unavailable)'}
     - {name: application, type: String, value: '<+input>'}
     - {name: dept, type: String, value: '<+input>'}
@@ -15,7 +17,6 @@ pipeline:
     - {name: network_profile, type: String, value: '<+input>.default(valley-dev-private)'}
     - {name: workload_type, type: String, value: '<+input>.default(unspecified)'}
     - {name: memory_mb, type: String, value: '<+input>.default(2048)'}
-    - {name: max_instances, type: String, value: '<+input>.default(40)'}
     - {name: blob_access, type: String, value: '<+input>'}
     - {name: cosmos_access, type: String, value: '<+input>'}
     - {name: mode, type: String, value: '<+input>'}
@@ -82,6 +83,8 @@ pipeline:
                     shell: Bash
                     envVariables:
                       ENVIRONMENT: <+pipeline.variables.environment>
+                      SUBSCRIPTION_ID: <+pipeline.variables.subscription_id>
+                      RESOURCE_GROUP: <+pipeline.variables.resource_group>
                       REQUEST_ID: <+pipeline.variables.request_id>
                       PIPELINE_EXECUTION_ID: <+pipeline.executionId>
                       APPLICATION: <+pipeline.variables.application>
@@ -92,7 +95,6 @@ pipeline:
                       NETWORK_PROFILE: <+pipeline.variables.network_profile>
                       WORKLOAD_TYPE: <+pipeline.variables.workload_type>
                       MEMORY_MB: <+pipeline.variables.memory_mb>
-                      MAX_INSTANCES: <+pipeline.variables.max_instances>
                       BLOB_ACCESS: <+pipeline.variables.blob_access>
                       COSMOS_ACCESS: <+pipeline.variables.cosmos_access>
                       MODE: <+pipeline.variables.mode>
@@ -132,7 +134,7 @@ pipeline:
                       terraform -chdir=run/config init -backend=false -input=false
                       terraform -chdir=run/config validate -no-color
               - step:
-                  name: Plan and show safe Terraform changes
+                  name: Plan and show Terraform changes
                   identifier: Plan
                   type: Run
                   timeout: 10m
@@ -152,10 +154,7 @@ pipeline:
                         -backend-config="storage_account_name=$(jq -er '.state.account' "$manifest")" \
                         -backend-config="container_name=$(jq -er '.state.container' "$manifest")" \
                         -backend-config="key=$(jq -er '.state.key' "$manifest")"
-                      terraform -chdir=run/config plan -input=false -lock-timeout=5m -out=create.tfplan -no-color > run/plan.log 2>&1 || {
-                        grep -A8 -E '^Error:|^[[:space:]]+Status:' run/plan.log || true
-                        exit 1
-                      }
+                      terraform -chdir=run/config plan -input=false -lock-timeout=5m -out=create.tfplan -no-color
                       run/venv/bin/python harness-src/scripts/lifecycle.py plan "$PWD/run/config" "$PWD/run/evidence"
                       export Changes="$(jq -er '.changes | length' run/evidence/plan-summary.json)"
                     outputVariables:
