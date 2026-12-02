@@ -2,39 +2,41 @@
 set -euo pipefail
 
 repo=$1
-generated=$2
-phase=$3
-app=$(jq -er '.application.name | select(test("^[a-z][a-z0-9-]{1,18}[a-z0-9]$"))' "$generated/request.json")
-destination="$repo/resources/dev/$app"
+config=$2
+evidence=$3
+phase=$4
+attempt=$5
+target=$(jq -er '.environment | select(. == "dev" or . == "stage" or . == "prod")' "$evidence/request.json")
+app=$(jq -er '.application.name | select(test("^[a-z][a-z0-9-]{1,18}[a-z0-9]$"))' "$evidence/request.json")
+request=$(jq -er '.requestId | select(test("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"))' "$evidence/request.json")
+[[ "$attempt" =~ ^[A-Za-z0-9_-]{1,64}$ ]]
+feature="idp/$target/$request-$attempt"
+destination="resources/$target/$app/resource.tf"
+identity=(-c user.name='ValleyBankInfra Harness' -c user.email='valleybankinfra-harness@users.noreply.github.com')
 
 case "$phase" in
-  plan)
-    terraform_files=(backend.tf providers.tf resource.tf)
-    files=(idp-input.json request.json manifest.json "${terraform_files[@]}" plan-summary.json .terraform.lock.hcl)
+  feature)
+    base=$(git -C "$repo" rev-parse --verify HEAD)
+    printf '%s\n' "$base" > "$evidence/base-commit"
+    git -C "$repo" switch --create "$feature"
+    mkdir -p "$repo/${destination%/*}"
+    cp -- "$config/resource.tf" "$repo/$destination"
+    printf '%s\n' "$feature"
     ;;
-  verified)
-    files=(provision-result.json catalog-info.yaml)
+  merge)
+    base=$(cat "$evidence/base-commit")
+    feature_sha=$(git -C "$repo" rev-parse --verify "refs/heads/$feature^{commit}")
+    files=$(git -C "$repo" diff --name-only "$base" "$feature_sha")
+    if [[ "$files" != "$destination" ]] || ! git -C "$repo" merge-base --is-ancestor "$base" "$feature_sha"; then
+      printf 'The published feature must descend from the selected branch and change only %s.\n' "$destination" >&2
+      exit 1
+    fi
+    git -C "$repo" show "$feature_sha:$destination" | cmp - "$config/resource.tf"
+    git -C "$repo" switch -C "$target" "$base"
+    git -C "$repo" "${identity[@]}" merge --no-ff -m "Merge IDP request $request for $target" "$feature_sha"
     ;;
   *)
     printf 'Unknown publication phase: %s\n' "$phase" >&2
     exit 1
     ;;
 esac
-
-for file in "${files[@]}"; do
-  if [[ ! -f "$generated/$file" ]]; then
-    printf 'Missing generated file: %s\n' "$generated/$file" >&2
-    exit 1
-  fi
-done
-
-mkdir -p "$destination"
-for file in "${files[@]}"; do
-  cp -- "$generated/$file" "$destination/$file"
-done
-
-if [[ "$phase" == plan ]]; then
-  for file in "${terraform_files[@]}"; do
-    rm -f -- "$destination/$file.json"
-  done
-fi

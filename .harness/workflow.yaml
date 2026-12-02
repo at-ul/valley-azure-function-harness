@@ -16,15 +16,30 @@ spec:
     type: object
     required:
     - application
+    - environment
     - dept
     - apmnum
     - owner
     - runtime
     properties:
+      environment:
+        title: Environment
+        description: The resources repository uses this branch as the base and merge target.
+          Only Development currently has Azure inventory.
+        type: string
+        enum:
+        - dev
+        - stage
+        - prod
+        enumNames:
+        - Development
+        - Staging
+        - Production
+        default: dev
       application:
         title: Application identifier
         description: 3–20 lowercase letters, digits or hyphens. The workflow adds
-          the dev prefix and unique suffix.
+          the environment and a unique suffix.
         type: string
         pattern: ^[a-z][a-z0-9-]{1,18}[a-z0-9]$
       dept:
@@ -175,6 +190,8 @@ spec:
       apikey: ${{ parameters.token }}
       showOutputVariables: true
       inputset:
+        environment: ${{ parameters.environment }}
+        request_id: ${{ context.task.id }}
         application: ${{ parameters.application }}
         dept: ${{ parameters.dept }}
         apmnum: ${{ parameters.apmnum }}

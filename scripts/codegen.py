@@ -14,9 +14,10 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 ROOT = Path(__file__).resolve().parents[1]
 MODULE_URL = "https://github.com/congr-atul-ations/valley-azure-function-module.git"
 BASE_FIELDS = ("application", "dept", "apmnum", "owner", "runtime", "blob_access", "cosmos_access", "mode")
-OPTIONAL_FIELDS = ("network_profile", "workload_type", "memory_mb", "max_instances")
+OPTIONAL_FIELDS = ("environment", "request_id", "network_profile", "workload_type", "memory_mb", "max_instances")
 FIELDS = BASE_FIELDS + OPTIONAL_FIELDS
-TEMPLATES = ("backend.tf.j2", "providers.tf.j2", "resource.tf.j2")
+ENVIRONMENTS = ("dev", "stage", "prod")
+RESOURCE_TEMPLATE = "resource.tf.j2"
 
 
 def read_json(path):
@@ -51,6 +52,9 @@ def normalize(inputs, inventory):
     apmnum = match(inputs["apmnum"], r"APM[0-9]{5,12}", "apmnum")
     owner = match(inputs["owner"], r"[a-zA-Z][a-zA-Z0-9_@.:-]{2,80}", "owner")
     mode = select(inputs["mode"], ("validate", "plan", "apply"), "mode")
+    target = select(inputs.get("environment", "dev"), ENVIRONMENTS, "environment")
+    if inventory.get("environment") != target:
+        raise ValueError(f"Azure inventory for {target} is unavailable or belongs to another environment.")
     runtime = select(inputs["runtime"], ("python", "node"), "runtime")
     network_profile = select(
         inputs.get("network_profile", inventory["network_profile"]),
@@ -74,17 +78,17 @@ def normalize(inputs, inventory):
     cosmos_scope = f"{cosmos_account}/dbs/{db['database']}/colls/{db['container']}"
     blob_access = select(inputs["blob_access"], ("none", f"{blob['alias']}:read", f"{blob['alias']}:write"), "blob_access")
     cosmos_access = select(inputs["cosmos_access"], ("none", f"{db['alias']}:read", f"{db['alias']}:write"), "cosmos_access")
-    suffix = hashlib.sha256(f"{inventory['subscription_id']}/dev/{app}".encode()).hexdigest()[:9]
+    suffix = hashlib.sha256(f"{inventory['subscription_id']}/{target}/{app}".encode()).hexdigest()[:9]
     values = {
         "schemaVersion": "1.1",
         "requestType": "create",
         "workflow": "azure-functions",
         "mode": mode,
-        "environment": "dev",
+        "environment": target,
         "application": {"name": app, "owner": owner},
-        "tags": {"dept": dept, "apmnum": apmnum, "app": app, "environment": "dev", "managed-by": "harness-idp"},
+        "tags": {"dept": dept, "apmnum": apmnum, "app": app, "environment": target, "managed-by": "harness-idp"},
         "compute": {
-            "name": f"vb-{app}-dev-{suffix}",
+            "name": f"vb-{app}-{target}-{suffix}",
             "runtime": runtime,
             "runtimeVersion": {"python": "3.12", "node": "22"}[runtime],
             "hostingPlan": "FC1",
@@ -142,18 +146,27 @@ def normalize(inputs, inventory):
         "resource_group": inventory["resource_group_name"],
         "account": inventory["state_storage"],
         "container": inventory["state_container"],
-        "key": f"azure-functions/dev/{app}.tfstate",
+        "key": f"azure-functions/{target}/{app}.tfstate",
     }
     return values, platform, connections, state
 
 
 def render(args):
-    inventory = read_json(args.inventory)
     if args.input:
         inputs = read_json(args.input)
     else:
         inputs = {field: os.environ.get(field.upper()) for field in BASE_FIELDS}
         inputs.update({field: value for field in OPTIONAL_FIELDS if (value := os.environ.get(field.upper()))})
+    target = select(inputs.get("environment", "dev"), ENVIRONMENTS, "environment")
+    request_id = inputs.get("request_id")
+    if request_id:
+        match(request_id, r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}", "IDP request ID")
+    if inputs["mode"] == "apply" and not request_id:
+        raise ValueError("Provisioning requires an IDP request ID.")
+    inventory_path = args.resources / "azure" / f"{target}.json"
+    if not inventory_path.is_file():
+        raise ValueError(f"Azure inventory for {target} has not been onboarded.")
+    inventory = read_json(inventory_path)
     values, platform, connections, state = normalize(inputs, inventory)
     module_sha = subprocess.check_output(["git", "-C", str(args.module), "rev-parse", "HEAD"], text=True).strip()
     match(module_sha, r"[a-f0-9]{40}", "module revision")
@@ -162,14 +175,22 @@ def render(args):
         raise ValueError("Cloned module revision does not match module-revision.txt.")
     module_source = f"git::{MODULE_URL}?ref={module_sha}"
     args.output.mkdir(parents=True, exist_ok=True)
-    write_json(args.output / "idp-input.json", inputs)
-    write_json(args.output / "request.json", values)
-    write_json(args.output / "manifest.json", {"moduleSource": module_source, "moduleRevision": module_sha, "stateKey": state["key"]})
+    args.evidence.mkdir(parents=True, exist_ok=True)
+    if request_id:
+        values["requestId"] = request_id
+    write_json(args.evidence / "request.json", values)
+    write_json(args.evidence / "manifest.json", {
+        "moduleSource": module_source,
+        "moduleRevision": module_sha,
+        "subscriptionId": inventory["subscription_id"],
+        "tenantId": inventory["tenant_id"],
+        "state": state,
+    })
 
     print("Harness form input")
-    print((args.output / "idp-input.json").read_text(), end="")
+    print(json.dumps(inputs, indent=2, sort_keys=True))
     print("Accepted request")
-    print((args.output / "request.json").read_text(), end="")
+    print((args.evidence / "request.json").read_text(), end="")
 
     environment = Environment(
         loader=FileSystemLoader(ROOT / "templates"),
@@ -180,25 +201,17 @@ def render(args):
         lstrip_blocks=True,
     )
     environment.filters["hcl_string"] = hcl_string
-    for template in TEMPLATES:
-        output = args.output / template.removesuffix(".j2")
-        generated = environment.get_template(template).render(
-            values=values,
-            module_source=module_source,
-            platform=platform,
-            connections=connections,
-            state=state,
-            subscription_id=inventory["subscription_id"],
-        )
-        output.write_text(generated)
-        print(f"\nJinja template {template}")
-        print((ROOT / "templates" / template).read_text(), end="")
-        print(f"\nGenerated {output.name}")
-        print(output.read_text(), end="")
-
-    for template in TEMPLATES:
-        legacy_output = args.output / (template.removesuffix(".j2") + ".json")
-        legacy_output.unlink(missing_ok=True)
+    output = args.output / "resource.tf"
+    output.write_text(environment.get_template(RESOURCE_TEMPLATE).render(
+        values=values,
+        module_source=module_source,
+        platform=platform,
+        connections=connections,
+    ))
+    print(f"\nJinja template {RESOURCE_TEMPLATE}")
+    print((ROOT / "templates" / RESOURCE_TEMPLATE).read_text(), end="")
+    print(f"\nGenerated {output.name}")
+    print(output.read_text(), end="")
 
     print(f"\nModule revision {module_sha}")
     for path in sorted(args.module.glob("*.tf")):
@@ -208,9 +221,10 @@ def render(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--inventory", required=True, type=Path)
+    parser.add_argument("--resources", required=True, type=Path)
     parser.add_argument("--module", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--evidence", required=True, type=Path)
     parser.add_argument("--input", type=Path)
     args = parser.parse_args()
     try:

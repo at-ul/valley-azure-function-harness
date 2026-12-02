@@ -9,3 +9,7 @@ export GIT_ALLOW_PROTOCOL=file:https
 export ARM_USE_OIDC=false
 export ARM_USE_MSI=true
 export ARM_USE_CLI=false
+
+ARM_SUBSCRIPTION_ID=$(jq -er '.subscriptionId' "$PWD/run/evidence/manifest.json") || return 1
+ARM_TENANT_ID=$(jq -er '.tenantId' "$PWD/run/evidence/manifest.json") || return 1
+export ARM_SUBSCRIPTION_ID ARM_TENANT_ID

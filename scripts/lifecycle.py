@@ -17,7 +17,6 @@ from codegen import read_json, write_json
 
 AZURE = "https://management.azure.com"
 NETWORK_API = "2025-05-01"
-ACCOUNT_URL = "https://app.harness.io/ng/account/0Z0vv0uwRoax_oZ62jBFfg"
 
 
 def terraform(root, *arguments):
@@ -25,7 +24,7 @@ def terraform(root, *arguments):
     return json.loads(subprocess.check_output(command))
 
 
-def plan(root):
+def plan(root, evidence):
     saved_plan = root / "create.tfplan"
     raw = terraform(root, "show", "-json", saved_plan.name)
     changes = [
@@ -38,7 +37,7 @@ def plan(root):
         "sha256": hashlib.sha256(saved_plan.read_bytes()).hexdigest(),
         "changes": changes,
     }
-    write_json(root / "plan-summary.json", summary)
+    write_json(evidence / "plan-summary.json", summary)
     print(f"Terraform plan has {len(changes)} resource changes.")
     for item in changes:
         print(f"  {', '.join(item['actions'])}  {item['address']}")
@@ -72,8 +71,8 @@ def arm_read(token, resource_id, version):
             time.sleep(2 ** attempt)
 
 
-def verify_network_inventory(root):
-    network = read_json(root / "request.json")["network"]
+def verify_network_inventory(evidence):
+    network = read_json(evidence / "request.json")["network"]
     token = azure_token()
     ingress = network["ingress"]
     endpoint_subnet_id = ingress["subnetId"]
@@ -99,8 +98,8 @@ def verify_network_inventory(root):
     print(f"Verified Azure managed identity and network inventory for {network['profile']}.")
 
 
-def verify(root):
-    values = read_json(root / "request.json")
+def verify(root, evidence):
+    values = read_json(evidence / "request.json")
     outputs = {key: item["value"] for key, item in terraform(root, "output", "-json").items()}
     arm_token = azure_token()
     app = arm_read(arm_token, outputs["function_id"], "2024-04-01")
@@ -142,45 +141,30 @@ def verify(root):
             if grant["properties"]["principalId"].casefold() != outputs["runtime_principal_id"].casefold():
                 raise RuntimeError(f"{service} grant belongs to a different principal.")
 
-    resource = {
-        "apiVersion": "harness.io/v1",
-        "kind": "Resource",
-        "type": "azure-function",
-        "identifier": values["compute"]["name"].replace("-", "_"),
-        "name": values["compute"]["name"],
-        "owner": values["application"]["owner"],
-        "orgIdentifier": "Valley_Bank",
-        "projectIdentifier": "ValleyBankInfra",
-        "metadata": {
-            "description": f"Private Azure Function App for {values['application']['name']} in dev",
-            "tags": ["azure", "azure-functions", "dev"],
-            "links": [{"title": "Azure Function App", "url": f"https://portal.azure.com/#resource{outputs['function_id']}/overview"}],
-        },
-        "spec": {},
+    result = {
+        "requestId": values.get("requestId"),
+        "environment": values["environment"],
+        "functionHostname": outputs["function_hostname"],
+        "functionId": outputs["function_id"],
+        "identityId": outputs["runtime_identity_id"],
+        "ingress": "private",
+        "verifiedGrants": outputs["connection_grants"],
+        "executionId": os.environ.get("PIPELINE_EXECUTION_ID"),
     }
-    workload_type = values["compute"].get("workloadType", "unspecified")
-    if workload_type != "unspecified":
-        resource["metadata"]["tags"].append(f"trigger-{workload_type}")
-    if "network" in values:
-        resource["metadata"]["tags"].append(values["network"]["profile"])
-    execution = os.environ.get("PIPELINE_EXECUTION_ID")
-    if execution:
-        resource["metadata"]["links"].append({
-            "title": "Harness execution",
-            "url": f"{ACCOUNT_URL}/module/idp-admin/orgs/Valley_Bank/projects/ValleyBankInfra/pipelines/Provision_Azure_Function/executions/{execution}/pipeline",
-        })
-    result = {"functionHostname": outputs["function_hostname"], "functionId": outputs["function_id"], "identityId": outputs["runtime_identity_id"], "ingress": "private", "verifiedGrants": outputs["connection_grants"], "executionId": execution}
-    write_json(root / "catalog-info.yaml", resource)  # JSON is valid YAML.
-    write_json(root / "provision-result.json", result)
-    print((root / "provision-result.json").read_text(), end="")
+    write_json(evidence / "provision-result.json", result)
+    print((evidence / "provision-result.json").read_text(), end="")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["network", "plan", "verify"])
     parser.add_argument("root", type=Path)
+    parser.add_argument("evidence", type=Path)
     args = parser.parse_args()
-    {"network": verify_network_inventory, "plan": plan, "verify": verify}[args.action](args.root)
+    if args.action == "network":
+        verify_network_inventory(args.evidence)
+    else:
+        {"plan": plan, "verify": verify}[args.action](args.root, args.evidence)
 
 
 if __name__ == "__main__":
