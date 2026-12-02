@@ -26,8 +26,8 @@ spec:
     properties:
       environment:
         title: Environment
-        description: The resources repository uses this branch as the base and merge target.
-          Only Development currently has Azure inventory.
+        description: The resources repository uses this branch as the base and merge
+          target. Only Development currently has Azure inventory.
         type: string
         enum:
         - dev
@@ -209,8 +209,9 @@ spec:
         cosmos_access: ${{ parameters.cosmos_access }}
         mode: ${{ parameters.mode }}
 metadata:
-  description: Provision a private development Azure Function App and optionally grant
-    its managed identity access to approved Blob and Cosmos DB containers.
+  description: Provision a private Azure Function App in the selected subscription
+    and resource group. Optionally grant its managed identity access to approved Blob
+    and Cosmos DB containers.
   tags:
   - azure
   - terraform
