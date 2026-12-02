@@ -40,7 +40,9 @@ case "$phase" in
     git -C "$repo" switch -C "$target" "$base"
     # Direct Push commits the staged files. Leave MERGE_HEAD in place so its
     # commit records both the environment tip and the published feature.
-    git -C "$repo" merge --no-ff --no-commit "$feature_sha"
+    git -C "$repo" -c user.name='ValleyBankInfra Harness' \
+      -c user.email='valleybankinfra-harness@users.noreply.github.com' \
+      merge --no-ff --no-commit "$feature_sha"
     git -C "$repo" diff --cached --quiet -- . ":(exclude)$destination"
     ;;
   *)
