@@ -46,7 +46,7 @@ pipeline:
                   identifier: CloneHarness
                   type: GitClone
                   spec:
-                    connectorRef: Valley_GitHub
+                    connectorRef: Valley_GitHub_At_Ul
                     repoName: valley-azure-function-harness
                     cloneDirectory: harness-src
                     build:
@@ -58,7 +58,7 @@ pipeline:
                   identifier: CloneResources
                   type: GitClone
                   spec:
-                    connectorRef: Valley_GitHub
+                    connectorRef: Valley_GitHub_At_Ul
                     repoName: valley-azure-function-resources
                     cloneDirectory: resources-src
                     build:
@@ -201,8 +201,8 @@ pipeline:
                     condition: <+pipeline.variables.mode> == "apply" && <+execution.steps.PrepareFeature.output.outputVariables.PublishRequired> == "yes"
                   spec:
                     connectorType: Github
-                    connectorRef: Valley_GitHub
-                    organization: congr-atul-ations
+                    connectorRef: Valley_GitHub_At_Ul
+                    organization: at-ul
                     repository: valley-azure-function-resources
                     codeDirectory: resources-src
                     branch: <+execution.steps.Generate.output.outputVariables.FeatureBranch>
@@ -228,8 +228,8 @@ pipeline:
                     condition: <+pipeline.variables.mode> == "apply" && <+execution.steps.PrepareFeature.output.outputVariables.PublishRequired> == "yes"
                   spec:
                     connectorType: Github
-                    connectorRef: Valley_GitHub
-                    organization: congr-atul-ations
+                    connectorRef: Valley_GitHub_At_Ul
+                    organization: at-ul
                     repository: valley-azure-function-resources
                     codeDirectory: resources-src
                     branch: <+pipeline.variables.environment>
@@ -272,8 +272,8 @@ pipeline:
                       export FunctionUrl="$(jq -er '"https://" + .functionHostname' run/evidence/provision-result.json)"
                       target="$(jq -er '.environment' run/evidence/request.json)"
                       destination="$(bash harness-src/scripts/prepare-publication.sh resources-src run/config run/evidence path "$PIPELINE_EXECUTION_ID")"
-                      export ResourceDirectory="https://github.com/congr-atul-ations/valley-azure-function-resources/tree/$target/${destination%/*}"
-                      export ResourceFileUrl="https://github.com/congr-atul-ations/valley-azure-function-resources/blob/$target/$destination"
+                      export ResourceDirectory="https://github.com/at-ul/valley-azure-function-resources/tree/$target/${destination%/*}"
+                      export ResourceFileUrl="https://github.com/at-ul/valley-azure-function-resources/blob/$target/$destination"
                     outputVariables:
                       - name: FunctionUrl
                       - name: ResourceDirectory

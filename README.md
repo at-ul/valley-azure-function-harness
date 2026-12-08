@@ -5,7 +5,7 @@ development-only Blob Storage and Cosmos DB for NoSQL access with explicit
 read or read/write selections.
 
 This repository contains the Harness workflow, pipeline, rendering templates,
-and lifecycle scripts. The [Azure resources repository](https://github.com/congr-atul-ations/valley-azure-function-resources)
+and lifecycle scripts. The [Azure resources repository](https://github.com/at-ul/valley-azure-function-resources)
 contains the dev inventory, bootstrap scripts, and generated resource records.
 The [Terraform module fork](https://github.com/at-ul/terraform-azurerm-functionapp)
 provides Linux and Windows Function Apps running .NET 10 isolated on Dedicated
