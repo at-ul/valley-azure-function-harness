@@ -7,8 +7,9 @@ read or read/write selections.
 This repository contains the Harness workflow, pipeline, rendering templates,
 and lifecycle scripts. The [Azure resources repository](https://github.com/congr-atul-ations/valley-azure-function-resources)
 contains the dev inventory, bootstrap scripts, and generated resource records.
-The [Terraform module repository](https://github.com/congr-atul-ations/valley-azure-function-module)
-contains the reusable Azure Function module.
+The [Terraform module fork](https://github.com/at-ul/terraform-azurerm-functionapp)
+provides Linux and Windows Function Apps running .NET 10 isolated on Dedicated
+App Service. The pipeline pins the module commit in `module-revision.txt`.
 
 ## Execution
 
@@ -16,7 +17,7 @@ contains the reusable Azure Function module.
    (`dev`, `stage`, or `prod`), the workflow tooling, and the pinned module.
 2. The Generate step logs the request, Jinja template, rendered `<request-id>.tf`,
    and module source. Terraform uses the existing `terraform/backend.tf`,
-   `terraform/providers.tf`, and `terraform/outputs.tf` from that branch.
+   `terraform/providers.tf`, and `terraform/ahead/outputs.tf` from that branch.
 3. Terraform validates the app workspace and prints its plain-text plan in the
    Harness step log. Plan and Provision use the dedicated
    Azure VM identity and the selected environment's Azure inventory. State
@@ -51,25 +52,29 @@ system-assigned identity through Azure Instance Metadata Service.
 
 Run `azure/authorize-provisioner.sh <principal-object-id>` from the Azure
 resources checkout as the sandbox owner to authorize the VM identity on the
-dev resource group, state container, and approved storage scopes. The workflow
-also requires write access to the Azure resources repository for publication.
+dev resource group, state container, and approved storage scopes. The module
+uses three host-storage data roles and Monitoring Metrics Publisher on
+Application Insights. The runner needs permission to assign those roles at
+their individual resource scopes before the first apply.
+
+The repository-scoped GitHub App connector authenticates the module checkout.
+The existing resources-repository connector publishes the generated configuration.
 The delegate's registration token stays on the VM.
 
 ## Team inputs and platform defaults
 
-Teams choose the approved subscription and resource group, runtime, workload
-intent, network profile, instance memory, and optional Blob or Cosmos
-container access. The platform sets the on-demand scale ceiling to 40.
-The dev profile is West US 3 and resolves to an inbound private endpoint,
-a separate Flex-delegated outbound subnet, and the platform private DNS zone.
-The request log records the resolved IDs and the Azure plan uses those values.
-Workload intent is catalog metadata. Teams configure the actual triggers,
-bindings, and HTTP authentication when deploying the application code.
+Teams choose the subscription, resource group, operating system, App Service
+plan, network profile, host storage, monitoring profile, and optional Blob and
+Cosmos access. Dev offers new dedicated plans. An existing plan must be
+onboarded in the environment inventory and match the selected OS and region.
 
-The platform defines the approved network inventory, host and deployment
-storage, telemetry target, state backend, and managed identity conventions.
-The PoC uses one shared dev host storage account. A production profile needs
-approved landing-zone inventory, dedicated per-app host storage, an
-authenticated HTTP ingress policy, and a deployment runner that can reach
-the private endpoint. Each application uses zero always-ready instances in
-this profile.
+The dev network resolves to an inbound private endpoint and a separate outbound
+subnet delegated to `Microsoft.Web/serverFarms`. Run
+`bash azure/bootstrap-app-service.sh` from the resources checkout to onboard
+that subnet in the existing dev virtual network. The generator resolves storage
+and monitoring from inventory. Terraform reads the Application Insights
+connection string at plan time and supplies it to the module.
+
+The module grants the selected Blob role at the container scope. Terraform
+assigns the Cosmos SQL data-plane role to the same managed identity. Teams
+configure their triggers and connection settings when deploying application code.

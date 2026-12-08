@@ -13,10 +13,12 @@ pipeline:
     - {name: dept, type: String, value: '<+input>'}
     - {name: apmnum, type: String, value: '<+input>'}
     - {name: owner, type: String, value: '<+input>'}
-    - {name: runtime, type: String, value: '<+input>'}
-    - {name: network_profile, type: String, value: '<+input>.default(valley-dev-private)'}
+    - {name: os_type, type: String, value: '<+input>.default(Linux).allowedValues(Linux,Windows)'}
+    - {name: service_plan, type: String, value: '<+input>'}
+    - {name: network_profile, type: String, value: '<+input>'}
+    - {name: host_storage, type: String, value: '<+input>'}
+    - {name: monitoring_profile, type: String, value: '<+input>'}
     - {name: workload_type, type: String, value: '<+input>.default(unspecified)'}
-    - {name: memory_mb, type: String, value: '<+input>.default(2048)'}
     - {name: blob_access, type: String, value: '<+input>'}
     - {name: cosmos_access, type: String, value: '<+input>'}
     - {name: mode, type: String, value: '<+input>'}
@@ -68,13 +70,12 @@ pipeline:
                   identifier: CloneModule
                   type: GitClone
                   spec:
-                    connectorRef: Valley_GitHub
-                    repoName: valley-azure-function-module
+                    connectorRef: AHEAD_Function_Module_GitHub_App
                     cloneDirectory: module-src
                     build:
                       type: commitSha
                       spec:
-                        commitSha: 79a863becd9ad3807b7bbb24bdecd7a221440e8d
+                        commitSha: c6776ea49fd1e246e0a1b6d0a6d100ef2b9b03f5
               - step:
                   name: Print request JSON and render Terraform
                   identifier: Generate
@@ -91,10 +92,12 @@ pipeline:
                       DEPT: <+pipeline.variables.dept>
                       APMNUM: <+pipeline.variables.apmnum>
                       OWNER: <+pipeline.variables.owner>
-                      RUNTIME: <+pipeline.variables.runtime>
+                      OS_TYPE: <+pipeline.variables.os_type>
+                      SERVICE_PLAN: <+pipeline.variables.service_plan>
                       NETWORK_PROFILE: <+pipeline.variables.network_profile>
+                      HOST_STORAGE: <+pipeline.variables.host_storage>
+                      MONITORING_PROFILE: <+pipeline.variables.monitoring_profile>
                       WORKLOAD_TYPE: <+pipeline.variables.workload_type>
-                      MEMORY_MB: <+pipeline.variables.memory_mb>
                       BLOB_ACCESS: <+pipeline.variables.blob_access>
                       COSMOS_ACCESS: <+pipeline.variables.cosmos_access>
                       MODE: <+pipeline.variables.mode>
@@ -109,10 +112,12 @@ pipeline:
                       fi
                       run/venv/bin/python harness-src/scripts/codegen.py --resources resources-src --module module-src --output run/config --evidence run/evidence
                       printf '%s\n' "Onboarded Terraform files from $ENVIRONMENT:"
-                      for file in backend.tf providers.tf outputs.tf; do
+                      for file in backend.tf providers.tf; do
                         cp "resources-src/terraform/$file" "run/config/$file"
                         cat "resources-src/terraform/$file"
                       done
+                      cp resources-src/terraform/ahead/outputs.tf run/config/outputs.tf
+                      cat run/config/outputs.tf
                       export FunctionName="$(jq -er '.compute.name' run/evidence/request.json)"
                       export ModuleRevision="$(jq -er '.moduleRevision' run/evidence/manifest.json)"
                       export FeatureBranch="$(bash harness-src/scripts/prepare-publication.sh resources-src run/config run/evidence name "$PIPELINE_EXECUTION_ID")"

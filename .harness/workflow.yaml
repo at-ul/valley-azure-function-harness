@@ -22,7 +22,7 @@ spec:
     - dept
     - apmnum
     - owner
-    - runtime
+    - os_type
     properties:
       environment:
         title: Environment
@@ -74,34 +74,59 @@ spec:
         description: Use the Harness team identifier or owner email for this resource.
         type: string
         pattern: ^[a-zA-Z][a-zA-Z0-9_@.:-]{2,80}$
-      runtime:
-        title: Runtime
+      os_type:
+        title: Operating system
+        description: Both operating systems run .NET 10 isolated on Azure Functions 4.
         type: string
         enum:
-        - python
-        - node
-        enumNames:
-        - Python 3.12
-        - Node.js 22
-        default: python
-  - title: Networking and memory
+        - Linux
+        - Windows
+        default: Linux
+  - title: Hosting, networking, and monitoring
     type: object
     required:
+    - service_plan
     - network_profile
+    - host_storage
+    - monitoring_profile
     - workload_type
-    - memory_mb
     properties:
+      service_plan:
+        title: App Service plan
+        description: Select a Dedicated App Service SKU. All currently approved options create a new plan.
+        type: string
+        enum:
+        - 'new:B1'
+        - 'new:S1'
+        - 'new:P1v3'
+        enumNames:
+        - New Basic B1
+        - New Standard S1
+        - New Premium v3 P1v3
       network_profile:
         title: Network profile
         type: string
         enum:
-        - valley-dev-private
+        - valley-dev-app-service-private
         enumNames:
-        - Valley development private network · West US 3
-        default: valley-dev-private
-        description: The private-endpoints subnet handles inbound access. The functions-egress
-          subnet handles outbound access. Both are in vnet-valley-idp-dev. The run
-          shows the resolved subnet and DNS zone IDs.
+        - Valley development private App Service network · West US 3
+        description: Private endpoint for ingress and a delegated App Service subnet for egress.
+      host_storage:
+        title: Functions host storage account
+        description: The Function App uses managed identity to connect to this existing account.
+        type: string
+        enum:
+        - vbidphost8ae72343
+        enumNames:
+        - Valley dev Functions host storage
+      monitoring_profile:
+        title: Monitoring profile
+        description: Select the existing Application Insights instance and Log Analytics workspace.
+        type: string
+        enum:
+        - valley-dev-telemetry
+        enumNames:
+        - Valley dev Application Insights and Log Analytics
       workload_type:
         title: Primary trigger in your application code
         type: string
@@ -115,19 +140,6 @@ spec:
         - Event or queue
         description: Records the intended workload for operators. Your deployment
           defines the actual trigger and bindings.
-      memory_mb:
-        title: Memory per instance
-        type: string
-        enum:
-        - '512'
-        - '2048'
-        - '4096'
-        enumNames:
-        - 512 MB
-        - 2048 MB
-        - 4096 MB
-        default: '2048'
-        description: Choose the memory your code needs on each Flex Consumption instance.
   - title: Access to existing Azure resources
     type: object
     required:
@@ -201,15 +213,17 @@ spec:
         dept: ${{ parameters.dept }}
         apmnum: ${{ parameters.apmnum }}
         owner: ${{ parameters.owner }}
-        runtime: ${{ parameters.runtime }}
+        os_type: ${{ parameters.os_type }}
+        service_plan: ${{ parameters.service_plan }}
         network_profile: ${{ parameters.network_profile }}
+        host_storage: ${{ parameters.host_storage }}
+        monitoring_profile: ${{ parameters.monitoring_profile }}
         workload_type: ${{ parameters.workload_type }}
-        memory_mb: ${{ parameters.memory_mb }}
         blob_access: ${{ parameters.blob_access }}
         cosmos_access: ${{ parameters.cosmos_access }}
         mode: ${{ parameters.mode }}
 metadata:
-  description: Provision a private Azure Function App in the selected subscription
+  description: Provision a private .NET 10 Azure Function App in the selected subscription
     and resource group. Optionally grant its managed identity access to approved Blob
     and Cosmos DB containers.
   tags:

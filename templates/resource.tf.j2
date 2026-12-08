@@ -1,36 +1,67 @@
-module "function_app" {
-  source  = {{ module_source | hcl_string }}
-  name    = {{ values.compute.name | hcl_string }}
-  runtime = {{ values.compute.runtime | hcl_string }}
+data "azurerm_application_insights" "function_app" {
+  name                = {{ platform.insights_name | hcl_string }}
+  resource_group_name = {{ platform.resource_group_name | hcl_string }}
+}
 
-  scale = {
-    memory_mb     = {{ values.compute.scale.memory_mb }}
-    max_instances = {{ values.compute.scale.max_instances }}
+module "function_app" {
+  source = {{ module_source | hcl_string }}
+
+  function_app_name        = {{ values.compute.name | hcl_string }}
+  os_type                  = {{ values.compute.osType | hcl_string }}
+  resource_group_name      = {{ platform.resource_group_name | hcl_string }}
+  location                 = {{ platform.location | hcl_string }}
+  plan_mode                = {{ values.compute.hostingPlan.mode | hcl_string }}
+  plan_sku                 = {{ values.compute.hostingPlan.sku | hcl_string }}
+{% if values.compute.hostingPlan.id is defined %}
+  existing_service_plan_id = {{ values.compute.hostingPlan.id | hcl_string }}
+{% endif %}
+
+  storage_account_name                   = {{ values.compute.hostStorage.name | hcl_string }}
+  storage_account_id                     = {{ values.compute.hostStorage.resourceId | hcl_string }}
+  application_insights_id                = data.azurerm_application_insights.function_app.id
+  application_insights_connection_string = data.azurerm_application_insights.function_app.connection_string
+  log_analytics_workspace_id             = {{ values.services.applicationInsights.workspaceId | hcl_string }}
+
+  inbound_subnet_id                 = {{ platform.endpoint_subnet_id | hcl_string }}
+  outbound_subnet_id                = {{ platform.integration_subnet_id | hcl_string }}
+  function_app_private_dns_zone_ids = [{{ platform.app_dns_zone_id | hcl_string }}]
+  public_network_access_enabled     = false
+  https_only                        = true
+  minimum_tls_version               = "1.2"
+  vnet_route_all_enabled            = true
+{% if connections.blob is defined %}
+
+  service_role_assignments = {
+    blob = {
+      scope                = {{ connections.blob.scope | hcl_string }}
+      role_definition_name = {{ connections.blob.role_definition_name | hcl_string }}
+    }
   }
+{% endif %}
 
   tags = {
 {% for key, value in values.tags.items() %}
     {{ key }} = {{ value | hcl_string }}
 {% endfor %}
   }
+}
 
-  platform = {
-{% for key, value in platform.items() %}
-    {{ key }} = {{ value | hcl_string }}
-{% endfor %}
-  }
-
-{% if connections %}
-  connections = {
-{% for service, settings in connections.items() %}
-    {{ service }} = {
-{% for key, value in settings.items() %}
+resource "azurerm_cosmosdb_sql_role_assignment" "function_app" {
+{% if connections.cosmos is defined %}
+  for_each = {
+    selected = {
+{% for key, value in connections.cosmos.items() %}
       {{ key }} = {{ value | hcl_string }}
 {% endfor %}
     }
-{% endfor %}
   }
 {% else %}
-  connections = {}
+  for_each = {}
 {% endif %}
+
+  resource_group_name = each.value.resource_group
+  account_name        = each.value.account_name
+  scope               = each.value.scope
+  role_definition_id  = each.value.role_definition_id
+  principal_id        = module.function_app.managed_identity_principal_id
 }

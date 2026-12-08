@@ -7,11 +7,13 @@
   "dept": "platform",
   "apmnum": "APM12345",
   "owner": "Valley_Bank",
-  "runtime": "python",
+  "os_type": "Linux",
+  "service_plan": "new:B1",
   "blob_access": "dev-team-blob:read",
   "cosmos_access": "dev-team-cosmos:read",
   "mode": "validate",
-  "network_profile": "valley-dev-private",
-  "workload_type": "http",
-  "memory_mb": "2048"
+  "network_profile": "valley-dev-app-service-private",
+  "host_storage": "vbidphost8ae72343",
+  "monitoring_profile": "valley-dev-telemetry",
+  "workload_type": "http"
 }

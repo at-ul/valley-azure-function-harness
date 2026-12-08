@@ -17,6 +17,14 @@ from codegen import read_json, write_json
 
 AZURE = "https://management.azure.com"
 NETWORK_API = "2025-05-01"
+BLOB_ROLES = {
+    "read": "2a2b9908-6ea1-4ae2-8e65-a410df84e7d1",
+    "write": "ba92f5b4-2d11-453d-a403-e96b0029c9fe",
+}
+COSMOS_ROLES = {
+    "read": "00000000-0000-0000-0000-000000000001",
+    "write": "00000000-0000-0000-0000-000000000002",
+}
 
 
 def terraform(root, *arguments):
@@ -78,15 +86,15 @@ def verify_network_inventory(evidence):
     endpoint_subnet_id = ingress["subnetId"]
     integration_subnet_id = network["egress"]["subnetId"]
     if endpoint_subnet_id.casefold() == integration_subnet_id.casefold():
-        raise RuntimeError("Private ingress and Flex outbound integration require separate subnets.")
+        raise RuntimeError("The private endpoint and App Service VNet integration require separate subnets.")
 
     egress = arm_read(token, integration_subnet_id, NETWORK_API)["properties"]
     delegations = {item["properties"]["serviceName"] for item in egress.get("delegations", [])}
-    if delegations != {"Microsoft.App/environments"}:
-        raise RuntimeError("The Function App outbound subnet needs the Flex Microsoft.App/environments delegation.")
+    if delegations != {"Microsoft.Web/serverFarms"}:
+        raise RuntimeError("The Function App outbound subnet needs the Microsoft.Web/serverFarms delegation.")
     prefixes = egress.get("addressPrefixes") or [egress["addressPrefix"]]
-    if not any(ip_network(prefix).version == 4 and ip_network(prefix).prefixlen <= 27 for prefix in prefixes):
-        raise RuntimeError("The Flex outbound subnet needs an IPv4 /27 or larger.")
+    if not any(ip_network(prefix).version == 4 and ip_network(prefix).prefixlen <= 28 for prefix in prefixes):
+        raise RuntimeError("The App Service outbound subnet needs an IPv4 /28 or larger.")
     if arm_read(token, endpoint_subnet_id, NETWORK_API)["properties"].get("delegations"):
         raise RuntimeError("The Function App private endpoint subnet must be nondelegated.")
 
@@ -96,6 +104,19 @@ def verify_network_inventory(evidence):
     if not any(link["properties"]["virtualNetwork"]["id"].casefold() == vnet_id.casefold() for link in links):
         raise RuntimeError("The selected network has no link to the Function App private DNS zone.")
     print(f"Verified Azure managed identity and network inventory for {network['profile']}.")
+
+
+def blob_grant_id(root):
+    state = terraform(root, "show", "-json")
+    modules = state["values"]["root_module"].get("child_modules", [])
+    address = 'module.function_app.azurerm_role_assignment.dependent_services["blob"]'
+    return next(
+        (resource["values"]["id"]
+         for module in modules
+         for resource in module.get("resources", [])
+         if resource["address"] == address),
+        None,
+    )
 
 
 def verify(root, evidence):
@@ -119,27 +140,37 @@ def verify(root, evidence):
     ]
     if not endpoint_ids:
         raise RuntimeError("Azure has not approved the Function App private endpoint.")
-    ingress = values.get("network", {}).get("ingress")
-    if ingress:
-        endpoint_id = ingress["subnetId"].split("/providers/", 1)[0]
-        endpoint_id += "/providers/Microsoft.Network/privateEndpoints/" + values["compute"]["name"] + "-pe"
-        if endpoint_id.casefold() not in {item.casefold() for item in endpoint_ids}:
-            raise RuntimeError("The expected Function App private endpoint is missing.")
-        endpoint = arm_read(arm_token, endpoint_id, NETWORK_API)["properties"]
-        if endpoint["subnet"]["id"].casefold() != ingress["subnetId"].casefold():
-            raise RuntimeError("The Function App private endpoint is on the wrong subnet.")
-        dns_group = arm_read(arm_token, endpoint_id + "/privateDnsZoneGroups/sites", NETWORK_API)
-        zones = {item["properties"]["privateDnsZoneId"].casefold() for item in dns_group["properties"]["privateDnsZoneConfigs"]}
-        if ingress["privateDnsZoneId"].casefold() not in zones:
-            raise RuntimeError("The Function App private endpoint is missing the expected private DNS zone.")
-    for service, version in (("blob", "2022-04-01"), ("cosmos", "2024-11-15")):
-        grant_id = outputs["connection_grants"][service]
-        if values["services"][service]["enabled"] != bool(grant_id):
+    ingress = values["network"]["ingress"]
+    endpoint_id = outputs["private_endpoint_id"]
+    if endpoint_id.casefold() not in {item.casefold() for item in endpoint_ids}:
+        raise RuntimeError("The expected Function App private endpoint is missing.")
+    endpoint = arm_read(arm_token, endpoint_id, NETWORK_API)["properties"]
+    if endpoint["subnet"]["id"].casefold() != ingress["subnetId"].casefold():
+        raise RuntimeError("The Function App private endpoint is on the wrong subnet.")
+    dns_groups = arm_read(arm_token, endpoint_id + "/privateDnsZoneGroups", NETWORK_API)["value"]
+    zones = {
+        item["properties"]["privateDnsZoneId"].casefold()
+        for group in dns_groups
+        for item in group["properties"]["privateDnsZoneConfigs"]
+    }
+    if ingress["privateDnsZoneId"].casefold() not in zones:
+        raise RuntimeError("The Function App private endpoint is missing the expected private DNS zone.")
+    grants = {"blob": blob_grant_id(root), "cosmos": outputs.get("cosmos_grant_id")}
+    for service, version, roles in (
+        ("blob", "2022-04-01", BLOB_ROLES), ("cosmos", "2024-11-15", COSMOS_ROLES)
+    ):
+        grant_id = grants[service]
+        expected = values["services"][service]
+        if expected["enabled"] != bool(grant_id):
             raise RuntimeError(f"Missing or unexpected {service} grant.")
         if grant_id:
-            grant = arm_read(arm_token, grant_id, version)
-            if grant["properties"]["principalId"].casefold() != outputs["runtime_principal_id"].casefold():
+            properties = arm_read(arm_token, grant_id, version)["properties"]
+            if properties["principalId"].casefold() != outputs["runtime_principal_id"].casefold():
                 raise RuntimeError(f"{service} grant belongs to a different principal.")
+            if properties["scope"].casefold() != expected["resourceId"].casefold():
+                raise RuntimeError(f"{service} grant is on the wrong scope.")
+            if properties["roleDefinitionId"].rsplit("/", 1)[-1].casefold() != roles[expected["access"]]:
+                raise RuntimeError(f"{service} grant has the wrong role.")
 
     result = {
         "requestId": values.get("requestId"),
@@ -148,7 +179,7 @@ def verify(root, evidence):
         "functionId": outputs["function_id"],
         "identityId": outputs["runtime_identity_id"],
         "ingress": "private",
-        "verifiedGrants": outputs["connection_grants"],
+        "verifiedGrants": grants,
         "executionId": os.environ.get("PIPELINE_EXECUTION_ID"),
     }
     write_json(evidence / "provision-result.json", result)

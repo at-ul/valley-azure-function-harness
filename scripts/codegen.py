@@ -12,16 +12,16 @@ import subprocess
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 ROOT = Path(__file__).resolve().parents[1]
-MODULE_URL = "https://github.com/congr-atul-ations/valley-azure-function-module.git"
+MODULE_URL = "https://github.com/at-ul/terraform-azurerm-functionapp.git"
 BASE_FIELDS = (
-    "application", "dept", "apmnum", "owner", "runtime",
+    "application", "dept", "apmnum", "owner", "os_type", "service_plan",
+    "network_profile", "host_storage", "monitoring_profile",
     "subscription_id", "resource_group", "blob_access", "cosmos_access", "mode",
 )
-OPTIONAL_FIELDS = ("environment", "request_id", "network_profile", "workload_type", "memory_mb")
+OPTIONAL_FIELDS = ("environment", "request_id", "workload_type")
 FIELDS = BASE_FIELDS + OPTIONAL_FIELDS
 ENVIRONMENTS = ("dev", "stage", "prod")
 RESOURCE_TEMPLATE = "resource.tf.j2"
-DEFAULT_MAX_INSTANCES = 40
 
 
 def read_json(path):
@@ -61,16 +61,31 @@ def normalize(inputs, inventory):
         raise ValueError(f"Azure inventory for {target} is unavailable or belongs to another environment.")
     subscription_id = select(inputs["subscription_id"], (inventory["subscription_id"],), "Azure subscription")
     resource_group = select(inputs["resource_group"], (inventory["resource_group_name"],), "Azure resource group")
-    runtime = select(inputs["runtime"], ("python", "node"), "runtime")
-    network_profile = select(
-        inputs.get("network_profile", inventory["network_profile"]),
-        (inventory["network_profile"],),
-        "network_profile",
-    )
+    app_service = inventory.get("app_service")
+    if not app_service:
+        raise ValueError(f"App Service inventory for {target} has not been onboarded.")
+    os_type = select(inputs["os_type"], ("Linux", "Windows"), "operating system")
+    network_profile = select(inputs["network_profile"], (app_service["network_profile"],), "network profile")
+    host_storage = select(inputs["host_storage"], (inventory["host_storage"],), "host storage")
+    monitoring_profile = select(inputs["monitoring_profile"], (app_service["monitoring_profile"],), "monitoring profile")
     workload_type = select(
         inputs.get("workload_type", "unspecified"), ("http", "timer", "event", "unspecified"), "workload_type"
     )
-    memory_mb = int(select(inputs.get("memory_mb", "2048"), ("512", "2048", "4096"), "memory_mb"))
+    service_plans = {
+        f"new:{sku}": {"mode": "New", "sku": sku}
+        for sku in app_service["new_plan_skus"]
+    }
+    plan_id_pattern = rf"(?i)/subscriptions/{re.escape(subscription_id)}/resourceGroups/[^/]+/providers/Microsoft\.Web/serverFarms/[a-z0-9_-]+"
+    for alias, existing in app_service.get("existing_plans", {}).items():
+        if (
+            existing["os_type"] == os_type
+            and existing["location"] == inventory["location"]
+            and re.fullmatch(plan_id_pattern, existing["id"])
+        ):
+            service_plans[f"existing:{alias}"] = {
+                "mode": "Existing", "sku": existing["sku"], "id": existing["id"],
+            }
+    plan = service_plans[select(inputs["service_plan"], service_plans, "App Service plan")]
     rg_id = f"/subscriptions/{subscription_id}/resourceGroups/{resource_group}"
     network = f"{rg_id}/providers/Microsoft.Network"
     storage = f"{rg_id}/providers/Microsoft.Storage/storageAccounts"
@@ -82,8 +97,10 @@ def normalize(inputs, inventory):
     blob_access = select(inputs["blob_access"], ("none", f"{blob['alias']}:read", f"{blob['alias']}:write"), "blob_access")
     cosmos_access = select(inputs["cosmos_access"], ("none", f"{db['alias']}:read", f"{db['alias']}:write"), "cosmos_access")
     suffix = hashlib.sha256(f"{subscription_id}/{target}/{app}".encode()).hexdigest()[:9]
+    insights_id = f"{rg_id}/providers/Microsoft.Insights/components/{inventory['insights_name']}"
+    workspace_id = f"{rg_id}/providers/Microsoft.OperationalInsights/workspaces/{app_service['log_analytics_workspace']}"
     values = {
-        "schemaVersion": "1.1",
+        "schemaVersion": "2.0",
         "requestType": "create",
         "workflow": "azure-functions",
         "mode": mode,
@@ -93,16 +110,19 @@ def normalize(inputs, inventory):
         "tags": {"dept": dept, "apmnum": apmnum, "app": app, "environment": target, "managed-by": "harness-idp"},
         "compute": {
             "name": f"vb-{app}-{target}-{suffix}",
-            "runtime": runtime,
-            "runtimeVersion": {"python": "3.12", "node": "22"}[runtime],
-            "hostingPlan": "FC1",
+            "osType": os_type,
+            "runtime": "dotnet-isolated",
+            "runtimeVersion": "10.0",
+            "hostingPlan": plan,
             "workloadType": workload_type,
-            "scale": {"memory_mb": memory_mb, "max_instances": DEFAULT_MAX_INSTANCES},
+            "hostStorage": {"name": host_storage, "resourceId": f"{storage}/{host_storage}"},
         },
         "services": {
             "applicationInsights": {
                 "enabled": True,
-                "resourceId": f"{rg_id}/providers/Microsoft.Insights/components/{inventory['insights_name']}",
+                "profile": monitoring_profile,
+                "resourceId": insights_id,
+                "workspaceId": workspace_id,
             },
             "blob": {"enabled": blob_access != "none"},
             "cosmos": {"enabled": cosmos_access != "none"},
@@ -112,9 +132,8 @@ def normalize(inputs, inventory):
         "resource_group_id": rg_id,
         "resource_group_name": resource_group,
         "location": inventory["location"],
-        "host_storage_id": f"{storage}/{inventory['host_storage']}",
         "insights_name": inventory["insights_name"],
-        "integration_subnet_id": f"{network}/virtualNetworks/{inventory['vnet_name']}/subnets/{inventory['integration_subnet']}",
+        "integration_subnet_id": f"{network}/virtualNetworks/{inventory['vnet_name']}/subnets/{app_service['outbound_subnet']}",
         "endpoint_subnet_id": f"{network}/virtualNetworks/{inventory['vnet_name']}/subnets/{inventory['endpoint_subnet']}",
         "app_dns_zone_id": f"{network}/privateDnsZones/privatelink.azurewebsites.net",
     }
@@ -128,23 +147,28 @@ def normalize(inputs, inventory):
             "subnetId": platform["endpoint_subnet_id"],
             "privateDnsZoneId": platform["app_dns_zone_id"],
         },
-        "egress": {"mode": "vnet-integration", "subnetId": platform["integration_subnet_id"]},
+        "egress": {
+            "mode": "vnet-integration", "subnetId": platform["integration_subnet_id"],
+            "routeAll": True,
+        },
     }
     connections = {}
     if blob_access != "none":
         access = blob_access.rsplit(":", 1)[1]
         values["services"]["blob"].update({"resourceId": blob_scope, "access": access})
-        connections["blob"] = {"scope": blob_scope, "url": f"https://{blob['account']}.blob.core.windows.net/{blob['container']}", "access": access}
+        connections["blob"] = {
+            "scope": blob_scope,
+            "role_definition_name": f"Storage Blob Data {'Contributor' if access == 'write' else 'Reader'}",
+        }
     if cosmos_access != "none":
         access = cosmos_access.rsplit(":", 1)[1]
         values["services"]["cosmos"].update({"resourceId": cosmos_scope, "access": access})
+        role = {"read": "00000000-0000-0000-0000-000000000001", "write": "00000000-0000-0000-0000-000000000002"}[access]
         connections["cosmos"] = {
-            "account_id": cosmos_account,
             "account_name": db["account"],
             "resource_group": resource_group,
-            "database": db["database"],
-            "container": db["container"],
-            "access": access,
+            "scope": cosmos_scope,
+            "role_definition_id": f"{cosmos_account}/sqlRoleDefinitions/{role}",
         }
     state = {
         "resource_group": resource_group,
@@ -181,6 +205,7 @@ def render(args):
     write_json(args.evidence / "request.json", values)
     write_json(args.evidence / "manifest.json", {
         "moduleSource": module_source,
+        "moduleRepository": MODULE_URL,
         "moduleRevision": module_sha,
         "subscriptionId": values["azure"]["subscriptionId"],
         "tenantId": inventory["tenant_id"],
