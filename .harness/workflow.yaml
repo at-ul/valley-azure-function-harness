@@ -20,14 +20,14 @@ spec:
     - subscription_id
     - resource_group
     - dept
-    - apmnum
+    - source_application
     - owner
     - os_type
     properties:
       environment:
         title: Environment
         description: The resources repository uses this branch as the base and merge
-          target. Only Development currently has Azure inventory.
+          target. Azure discovery is currently enabled for Development.
         type: string
         enum:
         - dev
@@ -38,13 +38,24 @@ spec:
         - Staging
         - Production
         default: dev
+      source_application:
+        title: Existing Azure application
+        description: The selected application determines the existing Azure resources available below.
+        type: string
+        ui:field: SelectFieldFromApi
+        ui:options:
+          path: 'proxy/valley-azure-inventory/api/valley-inventory/live-applications?environment={{ parameters.environment }}'
+          arraySelector: items
+          valueSelector: value
+          labelSelector: label
+          allowArbitraryValues: false
       subscription_id:
         title: Azure subscription
         description: Select the approved subscription for this Function App.
         type: string
         ui:field: SelectFieldFromApi
         ui:options:
-          path: 'proxy/valley-azure-inventory/api/valley-inventory/subscriptions?environment={{ parameters.environment }}'
+          path: 'proxy/valley-azure-inventory/api/valley-inventory/live-subscriptions?environment={{ parameters.environment }}&app={{ parameters.source_application }}'
           arraySelector: items
           valueSelector: value
           labelSelector: label
@@ -55,13 +66,13 @@ spec:
         type: string
         ui:field: SelectFieldFromApi
         ui:options:
-          path: 'proxy/valley-azure-inventory/api/valley-inventory/resource-groups?environment={{ parameters.environment }}&subscription={{ parameters.subscription_id }}'
+          path: 'proxy/valley-azure-inventory/api/valley-inventory/live-resource-groups?environment={{ parameters.environment }}&app={{ parameters.source_application }}&subscription={{ parameters.subscription_id }}'
           arraySelector: items
           valueSelector: value
           labelSelector: label
           allowArbitraryValues: false
       application:
-        title: Application identifier
+        title: New Function App name
         description: 3–20 lowercase letters, digits or hyphens. The workflow adds
           the environment and a unique suffix.
         type: string
@@ -70,11 +81,6 @@ spec:
         title: Department code
         type: string
         pattern: ^[a-z][a-z0-9-]{1,22}[a-z0-9]$
-      apmnum:
-        title: Application portfolio ID
-        description: An APM identifier such as APM12345.
-        type: string
-        pattern: ^APM[0-9]{5,12}$
       owner:
         title: Harness catalog owner
         description: Use the Harness team identifier or owner email for this resource.
@@ -115,7 +121,7 @@ spec:
         description: Private endpoint for ingress and a delegated App Service subnet for egress.
         ui:field: SelectFieldFromApi
         ui:options:
-          path: 'proxy/valley-azure-inventory/api/valley-inventory/network-profiles?environment=dev&subscription={{ parameters.subscription_id }}'
+          path: 'proxy/valley-azure-inventory/api/valley-inventory/live-network-profiles?environment={{ parameters.environment }}&app={{ parameters.source_application }}&subscription={{ parameters.subscription_id }}&group={{ parameters.resource_group }}'
           arraySelector: items
           valueSelector: value
           labelSelector: label
@@ -126,7 +132,7 @@ spec:
         type: string
         ui:field: SelectFieldFromApi
         ui:options:
-          path: 'proxy/valley-azure-inventory/api/valley-inventory/host-storage?environment=dev&subscription={{ parameters.subscription_id }}'
+          path: 'proxy/valley-azure-inventory/api/valley-inventory/live-host-storage?environment={{ parameters.environment }}&app={{ parameters.source_application }}&subscription={{ parameters.subscription_id }}&group={{ parameters.resource_group }}'
           arraySelector: items
           valueSelector: value
           labelSelector: label
@@ -137,7 +143,7 @@ spec:
         type: string
         ui:field: SelectFieldFromApi
         ui:options:
-          path: 'proxy/valley-azure-inventory/api/valley-inventory/monitoring-profiles?environment=dev&subscription={{ parameters.subscription_id }}'
+          path: 'proxy/valley-azure-inventory/api/valley-inventory/live-monitoring-profiles?environment={{ parameters.environment }}&app={{ parameters.source_application }}&subscription={{ parameters.subscription_id }}&group={{ parameters.resource_group }}'
           arraySelector: items
           valueSelector: value
           labelSelector: label
@@ -169,7 +175,7 @@ spec:
         default: none
         ui:field: SelectFieldFromApi
         ui:options:
-          path: 'proxy/valley-azure-inventory/api/valley-inventory/blob-access?environment=dev&subscription={{ parameters.subscription_id }}'
+          path: 'proxy/valley-azure-inventory/api/valley-inventory/live-blob-access?environment={{ parameters.environment }}&app={{ parameters.source_application }}&subscription={{ parameters.subscription_id }}&group={{ parameters.resource_group }}'
           arraySelector: items
           valueSelector: value
           labelSelector: label
@@ -182,7 +188,7 @@ spec:
         default: none
         ui:field: SelectFieldFromApi
         ui:options:
-          path: 'proxy/valley-azure-inventory/api/valley-inventory/cosmos-access?environment=dev&subscription={{ parameters.subscription_id }}'
+          path: 'proxy/valley-azure-inventory/api/valley-inventory/live-cosmos-access?environment={{ parameters.environment }}&app={{ parameters.source_application }}&subscription={{ parameters.subscription_id }}&group={{ parameters.resource_group }}'
           arraySelector: items
           valueSelector: value
           labelSelector: label
@@ -224,7 +230,7 @@ spec:
         request_id: ${{ context.task.id }}
         application: ${{ parameters.application }}
         dept: ${{ parameters.dept }}
-        apmnum: ${{ parameters.apmnum }}
+        source_application: ${{ parameters.source_application }}
         owner: ${{ parameters.owner }}
         os_type: ${{ parameters.os_type }}
         service_plan: ${{ parameters.service_plan }}
