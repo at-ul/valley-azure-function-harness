@@ -11,7 +11,7 @@ pipeline:
     - {name: request_id, type: String, value: '<+input>.default(unavailable)'}
     - {name: application, type: String, value: '<+input>'}
     - {name: dept, type: String, value: '<+input>'}
-    - {name: apmnum, type: String, value: '<+input>'}
+    - {name: source_application, type: String, value: '<+input>'}
     - {name: owner, type: String, value: '<+input>'}
     - {name: os_type, type: String, value: '<+input>.default(Linux).allowedValues(Linux,Windows)'}
     - {name: service_plan, type: String, value: '<+input>'}
@@ -90,7 +90,8 @@ pipeline:
                       PIPELINE_EXECUTION_ID: <+pipeline.executionId>
                       APPLICATION: <+pipeline.variables.application>
                       DEPT: <+pipeline.variables.dept>
-                      APMNUM: <+pipeline.variables.apmnum>
+                      SOURCE_APPLICATION: <+pipeline.variables.source_application>
+                      VALLEY_DISCOVERY_KEY: <+secrets.getValue("account.ValleyAzureInventoryAPIMKey")>
                       OWNER: <+pipeline.variables.owner>
                       OS_TYPE: <+pipeline.variables.os_type>
                       SERVICE_PLAN: <+pipeline.variables.service_plan>

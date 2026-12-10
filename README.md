@@ -5,8 +5,8 @@ development-only Blob Storage and Cosmos DB for NoSQL access with explicit
 read or read/write selections.
 
 This repository contains the Harness workflow, pipeline, rendering templates,
-and lifecycle scripts. The [Azure resources repository](https://github.com/congr-atul-ations/valley-azure-function-resources)
-contains the dev inventory, bootstrap scripts, and generated resource records.
+and lifecycle scripts. The [Azure resources repository](https://github.com/at-ul/valley-azure-function-resources)
+contains the Terraform backend settings, bootstrap scripts, and generated resource records.
 The [Terraform module fork](https://github.com/at-ul/terraform-azurerm-functionapp)
 provides Linux and Windows Function Apps running .NET 10 isolated on Dedicated
 App Service. The pipeline pins the module commit in `module-revision.txt`.
@@ -20,7 +20,7 @@ App Service. The pipeline pins the module commit in `module-revision.txt`.
    `terraform/providers.tf`, and `terraform/ahead/outputs.tf` from that branch.
 3. Terraform validates the app workspace and prints its plain-text plan in the
    Harness step log. Plan and Provision use the dedicated
-   Azure VM identity and the selected environment's Azure inventory. State
+   Azure VM identity and the resources resolved live for the selected application. State
    remains keyed by environment and application.
 4. During Provision, after the create-only plan passes, the pipeline publishes
    `resources/<environment>/<application>/requests/<request-id>/<request-id>.tf` to
@@ -35,7 +35,7 @@ App Service. The pipeline pins the module commit in `module-revision.txt`.
    verification evidence is available in the pipeline step logs.
 
 The Azure lab currently onboards only `dev`. Requests for `stage` or `prod`
-stop when that environment's inventory is absent. Function code deployment
+stop when that environment has no authorized Azure discovery scope. Function code deployment
 and runtime data-plane testing are separate from infrastructure provisioning.
 
 ## Files
@@ -63,17 +63,33 @@ The delegate's registration token stays on the VM.
 
 ## Team inputs and platform defaults
 
-Teams choose the subscription, resource group, operating system, App Service
-plan, network profile, host storage, monitoring profile, and optional Blob and
-Cosmos access. Dev offers new dedicated plans. An existing plan must be
-onboarded in the environment inventory and match the selected OS and region.
+Teams select an existing Azure application, then choose its subscription,
+resource group, network, storage, monitoring and optional data access. They
+also choose the OS and a new dedicated App Service plan for the new Function App.
 
-The dev network resolves to an inbound private endpoint and a separate outbound
-subnet delegated to `Microsoft.Web/serverFarms`. Run
-`bash azure/bootstrap-app-service.sh` from the resources checkout to onboard
-that subnet in the existing dev virtual network. The generator resolves storage
-and monitoring from inventory. Terraform reads the Application Insights
+Each resource dropdown uses the Harness Backend Proxy and the existing APIM
+API. APIM's read-only managed identity queries Azure Resource Manager for every
+lookup. The picker identifies applications from Azure Function App tags
+(`app`, `apmnum`, and `environment`). It reads outbound VNet integration and the
+approved inbound private endpoint from Azure, including the delegated subnet
+and attached private DNS zone. Host storage and Application Insights come from
+the existing app identity's Azure role assignments. Application Insights points
+to the Log Analytics workspace. Blob and Cosmos options use container-scoped
+Azure RBAC and Cosmos SQL role assignments, respectively. A read-only source
+grant offers read access. The Validate run rechecks the chosen resource IDs and
+permissions against the same APIM API before rendering Terraform.
+
+The API is scoped to the dev resource group and omits unavailable or ambiguous
+required associations. A legacy Function using a subnet delegated to a different
+hosting model has no App Service network choice. The backend settings in
+`azure/<environment>.json` are used for Terraform state. APIM and the form
+do not read that file. Terraform reads the selected Application Insights
 connection string at plan time and supplies it to the module.
+
+To update the APIM operations, run `azure-inventory/build_live_apim.py` with the
+existing gateway name, subscription, resource group and managed identity client
+ID, then apply the generated ARM template as an incremental deployment to the
+existing gateway resource group.
 
 The module grants the selected Blob role at the container scope. Terraform
 assigns the Cosmos SQL data-plane role to the same managed identity. Teams
