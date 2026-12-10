@@ -42,18 +42,24 @@ spec:
         title: Azure subscription
         description: Select the approved subscription for this Function App.
         type: string
-        enum:
-        - 8ae72343-7bab-4f48-88d0-294356d13348
-        enumNames:
-        - Azure Lab Subscription - Atul Tiwari
+        ui:field: SelectFieldFromApi
+        ui:options:
+          path: 'proxy/valley-azure-inventory/api/valley-inventory/subscriptions?environment={{ parameters.environment }}'
+          arraySelector: items
+          valueSelector: value
+          labelSelector: label
+          allowArbitraryValues: false
       resource_group:
         title: Resource group
         description: Select the existing resource group for this Function App.
         type: string
-        enum:
-        - rg-valley-idp-dev
-        enumNames:
-        - rg-valley-idp-dev · West US 3
+        ui:field: SelectFieldFromApi
+        ui:options:
+          path: 'proxy/valley-azure-inventory/api/valley-inventory/resource-groups?environment={{ parameters.environment }}&subscription={{ parameters.subscription_id }}'
+          arraySelector: items
+          valueSelector: value
+          labelSelector: label
+          allowArbitraryValues: false
       application:
         title: Application identifier
         description: 3–20 lowercase letters, digits or hyphens. The workflow adds
@@ -106,27 +112,36 @@ spec:
       network_profile:
         title: Network profile
         type: string
-        enum:
-        - valley-dev-app-service-private
-        enumNames:
-        - Valley development private App Service network · West US 3
         description: Private endpoint for ingress and a delegated App Service subnet for egress.
+        ui:field: SelectFieldFromApi
+        ui:options:
+          path: 'proxy/valley-azure-inventory/api/valley-inventory/network-profiles?environment=dev&subscription={{ parameters.subscription_id }}'
+          arraySelector: items
+          valueSelector: value
+          labelSelector: label
+          allowArbitraryValues: false
       host_storage:
         title: Functions host storage account
         description: The Function App uses managed identity to connect to this existing account.
         type: string
-        enum:
-        - vbidphost8ae72343
-        enumNames:
-        - Valley dev Functions host storage
+        ui:field: SelectFieldFromApi
+        ui:options:
+          path: 'proxy/valley-azure-inventory/api/valley-inventory/host-storage?environment=dev&subscription={{ parameters.subscription_id }}'
+          arraySelector: items
+          valueSelector: value
+          labelSelector: label
+          allowArbitraryValues: false
       monitoring_profile:
         title: Monitoring profile
         description: Select the existing Application Insights instance and Log Analytics workspace.
         type: string
-        enum:
-        - valley-dev-telemetry
-        enumNames:
-        - Valley dev Application Insights and Log Analytics
+        ui:field: SelectFieldFromApi
+        ui:options:
+          path: 'proxy/valley-azure-inventory/api/valley-inventory/monitoring-profiles?environment=dev&subscription={{ parameters.subscription_id }}'
+          arraySelector: items
+          valueSelector: value
+          labelSelector: label
+          allowArbitraryValues: false
       workload_type:
         title: Primary trigger in your application code
         type: string
@@ -151,29 +166,27 @@ spec:
         description: Optional application data access via the Function App managed
           identity.
         type: string
-        enum:
-        - none
-        - dev-team-blob:read
-        - dev-team-blob:write
-        enumNames:
-        - No access
-        - Team data container (read)
-        - Team data container (read and write)
         default: none
+        ui:field: SelectFieldFromApi
+        ui:options:
+          path: 'proxy/valley-azure-inventory/api/valley-inventory/blob-access?environment=dev&subscription={{ parameters.subscription_id }}'
+          arraySelector: items
+          valueSelector: value
+          labelSelector: label
+          allowArbitraryValues: false
       cosmos_access:
         title: Cosmos DB for NoSQL container
         description: Optional application data access via the Function App managed
           identity.
         type: string
-        enum:
-        - none
-        - dev-team-cosmos:read
-        - dev-team-cosmos:write
-        enumNames:
-        - No access
-        - Application items container (read)
-        - Application items container (read and write)
         default: none
+        ui:field: SelectFieldFromApi
+        ui:options:
+          path: 'proxy/valley-azure-inventory/api/valley-inventory/cosmos-access?environment=dev&subscription={{ parameters.subscription_id }}'
+          arraySelector: items
+          valueSelector: value
+          labelSelector: label
+          allowArbitraryValues: false
   - title: Run the workflow
     type: object
     required:
