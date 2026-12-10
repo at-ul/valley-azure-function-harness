@@ -64,6 +64,7 @@ def discover(inputs):
     key = os.environ.get("VALLEY_DISCOVERY_KEY")
     if not key:
         raise ValueError("The live discovery secret is unavailable to the pipeline.")
+
     def request(kind):
         request = Request(f"{DISCOVERY_URL}/live-{kind}?{query}", headers={"Ocp-Apim-Subscription-Key": key})
         try:
@@ -90,6 +91,7 @@ def discover(inputs):
         workspace=monitor[0]["workspaceId"], blob=blob, cosmos=cosmos,
     )
     return profile
+
 
 def resource_id(value, group_id, resource_path, label):
     return match(value, rf"(?i){re.escape(group_id)}/providers/{resource_path}", label)
@@ -170,10 +172,11 @@ def normalize(inputs, profile, backend):
             "cosmos": {"enabled": cosmos_access is not None},
         },
     }
+    location = match(profile.get("location"), r"[a-zA-Z0-9]+(?: [a-zA-Z0-9]+)*", "Azure region")
     platform = {
         "resource_group_id": rg_id,
         "resource_group_name": resource_group,
-        "location": match(profile.get("location"), r"[a-z0-9]+", "Azure region"),
+        "location": location.replace(" ", "").lower(),
         "insights_name": insights_id.rsplit("/", 1)[1],
         "integration_subnet_id": integration_id,
         "endpoint_subnet_id": endpoint_id,
