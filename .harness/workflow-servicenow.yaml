@@ -9,7 +9,7 @@ projectIdentifier: ValleyBankInfra
 spec:
   output:
     links:
-    - title: Plan pipeline and ServiceNow request logs
+    - title: Pipeline execution and ServiceNow request logs
       url: ${{ steps.provision.output.PipelineUrl }}
   parameters:
   - title: Function App
@@ -198,7 +198,7 @@ spec:
         ui:field: HarnessAuthToken
   steps:
   - id: provision
-    name: Post the Terraform plan to ServiceNow and request approval
+    name: Post the Terraform plan to ServiceNow and wait for an approval comment
     action: trigger:harness-custom-pipeline
     input:
       url: https://app.harness.io/ng/account/0Z0vv0uwRoax_oZ62jBFfg/module/idp-admin/orgs/Valley_Bank/projects/ValleyBankInfra/pipelines/Provision_Azure_Function_ServiceNow/pipeline-studio/?storeType=INLINE
@@ -222,8 +222,8 @@ spec:
         cosmos_access: ${{ parameters.cosmos_access }}
 metadata:
   description: Create a ServiceNow RITM, publish the request branch and Terraform plan,
-    and request approval. ServiceNow triggers a new Harness run to plan and provision
-    the Function App after approval.
+    and wait for the designated approver to comment approved on the RITM. Harness plans
+    again, provisions the Function App, and posts the result on the ticket.
   tags:
   - azure
   - terraform
