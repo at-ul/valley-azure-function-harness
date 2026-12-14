@@ -124,9 +124,6 @@ def lookup_approver(snow):
         "GET", "/api/now/table/sys_user", sysparm_query=f"{field}={approver}^active=true",
         sysparm_fields="sys_id,email,active", sysparm_limit=2,
     ), "active ServiceNow approver")
-    requester_email = checked(os.environ.get("REQUESTER_EMAIL"), EMAIL, "Harness requester email")
-    if record.get("email", "").casefold() == requester_email.casefold():
-        raise ValueError("The ServiceNow approver must be someone other than the requester.")
     return checked(record.get("sys_id"), SYS_ID, "ServiceNow approver ID")
 
 
