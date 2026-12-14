@@ -2,6 +2,7 @@
 """Order the Harness Request item and verify its ServiceNow approval."""
 
 import argparse
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -255,13 +256,15 @@ def journal_entries(snow, ticket, query=""):
 def prepare_comment_request(snow, evidence):
     ticket = load(evidence / "snow-ticket.json")
     feature_commit = checked(os.environ.get("FEATURE_COMMIT"), COMMIT, "feature commit")
-    upload_request(snow, evidence, ticket, feature_commit)
+    handoff = upload_request(snow, evidence, ticket, feature_commit)
+    (evidence / "snow-handoff-digest").write_text(handoff_digest(handoff) + "\n", encoding="utf-8")
 
 
 def receive_comment_request(snow, evidence):
     sys_id = checked(os.environ.get("RITM_SYS_ID"), SYS_ID, "RITM ID")
     number = checked(os.environ.get("RITM_NUMBER"), RITM, "RITM number")
     execution = checked(os.environ.get("PIPELINE_EXECUTION_ID"), r"[A-Za-z0-9_-]{1,64}", "Harness execution ID")
+    digest = checked(os.environ.get("REQUEST_DIGEST"), r"[a-f0-9]{64}", "request metadata checksum")
     item = snow.call(
         "GET", f"{ITEM_TABLE}/{sys_id}", sysparm_fields="number,cat_item,sys_created_by",
     )
@@ -269,7 +272,7 @@ def receive_comment_request(snow, evidence):
     if not creator or item.get("number") != number or reference(item, "cat_item") != CATALOG_ITEM:
         raise ValueError("The requested item does not belong to the ServiceNow catalog workflow.")
     approver = lookup_approver(snow)
-    restore_request(snow, evidence, number, sys_id, approver, creator)
+    restore_request(snow, evidence, number, sys_id, approver, creator, digest)
     ticket = load(evidence / "snow-ticket.json")
     if ticket["execution"] != execution:
         raise ValueError("The request metadata does not belong to this Harness run.")
@@ -277,13 +280,12 @@ def receive_comment_request(snow, evidence):
         "GET", f"/api/now/table/sys_user/{approver}", sysparm_fields="user_name",
     )
     username = checked(user.get("user_name"), r"[A-Za-z0-9_.@+-]{1,128}", "ServiceNow approver username")
-    marker = f"Approval requested by Harness run {execution}"
+    marker = f"Approval requested by Harness run {execution} ({digest[:16]})"
     rows = journal_entries(snow, ticket, f"^valueSTARTSWITH{marker}")
     entry = exact_record([
         row for row in rows if row.get("value", "").splitlines()[:1] == [marker]
         and row.get("element_id") == sys_id and row.get("element") == "comments"
-        and row.get("sys_created_by") == creator
-    ], "approval prompt comment written by the ServiceNow integration")
+    ], "approval prompt comment for this Harness execution")
     posted_at = checked(entry.get("sys_created_on"), JOURNAL_TIMESTAMP, "approval prompt timestamp")
     write(evidence / "snow-comment-prompt.json", {"username": username, "posted_at": posted_at})
 
@@ -335,6 +337,12 @@ def upload_request(snow, evidence, ticket, feature_commit):
     attachment_id = checked(attachment.get("sys_id"), SYS_ID, "ServiceNow attachment ID")
     if snow.download_handoff(attachment_id) != handoff:
         raise ValueError("ServiceNow did not retain the request metadata.")
+    return handoff
+
+
+def handoff_digest(handoff):
+    canonical = json.dumps(handoff, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return sha256(canonical).hexdigest()
 
 
 def request_approval(snow, evidence):
@@ -393,14 +401,18 @@ def receive_approval(snow, evidence):
     print(f"Received ServiceNow approval for {number}.")
 
 
-def restore_request(snow, evidence, number, sys_id, approver, creator):
+def restore_request(snow, evidence, number, sys_id, approver, creator, expected_digest=None):
     attachment = exact_record(snow.call(
         "GET", ATTACHMENTS, sysparm_query=f"table_name=sc_req_item^table_sys_id={sys_id}^file_name={HANDOFF_FILE}",
         sysparm_limit=2,
     ), "request metadata attachment")
-    if attachment.get("sys_created_by") != creator or attachment.get("sys_updated_by") != creator:
+    if expected_digest is None and (
+        attachment.get("sys_created_by") != creator or attachment.get("sys_updated_by") != creator
+    ):
         raise ValueError("The request metadata was not created and maintained by the integration.")
     handoff = snow.download_handoff(checked(attachment.get("sys_id"), SYS_ID, "metadata attachment ID"))
+    if expected_digest is not None and handoff_digest(handoff) != expected_digest:
+        raise ValueError("The ServiceNow attachment does not match the request that Harness recorded.")
     ticket = handoff["ticket"]
     request = handoff["request"]
     if (ticket["number"], ticket["sys_id"], ticket["approver"]) != (number, sys_id, approver):

@@ -246,6 +246,11 @@ pipeline:
                       ticket="$(jq -er '.number' run/evidence/snow-ticket.json)"
                       export FEATURE_COMMIT="$(git -C resources-src rev-parse --verify "refs/heads/idp/dev/$ticket^{commit}")"
                       python3 harness-src/scripts/servicenow-ritm.py prepare-comment-request run/evidence
+                      export RequestDigest="$(cat run/evidence/snow-handoff-digest)"
+                      export ApprovalMarker="${RequestDigest:0:16}"
+                    outputVariables:
+                      - name: RequestDigest
+                      - name: ApprovalMarker
               - step:
                   name: Post the failure on the RITM
                   identifier: UpdateRitmFailure
@@ -283,7 +288,7 @@ pipeline:
                     fields:
                       - name: comments
                         value: |-
-                          Approval requested by Harness run <+pipeline.executionId>
+                          Approval requested by Harness run <+pipeline.executionId> (<+pipeline.stages.Function.spec.execution.steps.SaveRequest.output.outputVariables.ApprovalMarker>)
 
                           Terraform resource changes for <+pipeline.stages.Function.spec.execution.steps.CreateRitm.output.outputVariables.RitmNumber>
                           Create <+pipeline.stages.Function.spec.execution.steps.Plan.output.outputVariables.CreateSummary>
@@ -336,6 +341,7 @@ pipeline:
                       SN_REFRESH_TOKEN: <+secrets.getValue("Harness-ServiceNow_Token_URL")>
                       RITM_SYS_ID: <+pipeline.stages.Function.spec.execution.steps.CreateRitm.output.outputVariables.RitmSysId>
                       RITM_NUMBER: <+pipeline.stages.Function.spec.execution.steps.CreateRitm.output.outputVariables.RitmNumber>
+                      REQUEST_DIGEST: <+pipeline.stages.Function.spec.execution.steps.SaveRequest.output.outputVariables.RequestDigest>
                       PIPELINE_EXECUTION_ID: <+pipeline.executionId>
                       SN_APPROVER: <+variable.ValleyAzureFunctionServiceNowApprover>
                     command: |-

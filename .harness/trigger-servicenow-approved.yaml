@@ -2,7 +2,7 @@ trigger:
   name: ServiceNow Azure Function approved
   identifier: ServiceNowAzureFunctionApproved
   description: Start the dev Azure Function apply pipeline on ServiceNow RITM approval.
-  enabled: true
+  enabled: false
   orgIdentifier: Valley_Bank
   projectIdentifier: ValleyBankInfra
   pipelineIdentifier: Apply_Azure_Function_ServiceNow
