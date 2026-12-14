@@ -2,7 +2,7 @@ apiVersion: harness.io/v1
 kind: Workflow
 type: infrastructure
 identifier: Valley_Azure_Function_ServiceNow
-name: Create an Azure Function App with ServiceNow approval
+name: Create an Azure Function App with ServiceNow tracking
 owner: user:account/atul.tiwari@ahead.com
 orgIdentifier: Valley_Bank
 projectIdentifier: ValleyBankInfra
@@ -198,7 +198,7 @@ spec:
         ui:field: HarnessAuthToken
   steps:
   - id: provision
-    name: Post the Terraform plan to ServiceNow and wait for an approval comment
+    name: Post the Terraform plan to ServiceNow and provision the Function App
     action: trigger:harness-custom-pipeline
     input:
       url: https://app.harness.io/ng/account/0Z0vv0uwRoax_oZ62jBFfg/module/idp-admin/orgs/Valley_Bank/projects/ValleyBankInfra/pipelines/Provision_Azure_Function_ServiceNow/pipeline-studio/?storeType=INLINE
@@ -221,9 +221,9 @@ spec:
         blob_access: ${{ parameters.blob_access }}
         cosmos_access: ${{ parameters.cosmos_access }}
 metadata:
-  description: Create a ServiceNow RITM, publish the request branch and Terraform plan,
-    and wait for the designated approver to comment approved on the RITM. Harness plans
-    again, provisions the Function App, and posts the result on the ticket.
+  description: Create a ServiceNow RITM, publish the request branch, and post a summary
+    of the Terraform plan. Harness plans again, provisions the dev Function App, and
+    posts the result on the ticket.
   tags:
   - azure
   - terraform

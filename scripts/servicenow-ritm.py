@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Order the Harness Request item and verify its ServiceNow approval."""
+"""Order the Harness Request item and recover the Terraform request for apply."""
 
 import argparse
 from hashlib import sha256
@@ -166,8 +166,8 @@ def create(snow, evidence):
     if request_file.exists():
         order = load(request_file)
     else:
-        approver = lookup_approver(snow)
         requester = checked(os.environ.get("REQUESTER_EMAIL"), EMAIL, "Harness requester email")
+        approver = lookup_approver(snow) if os.environ.get("SN_APPROVER") else None
         # Ordering is not idempotent. Keep this marker even if the POST response is lost.
         marker = evidence / "snow-order-started"
         with marker.open("x", encoding="utf-8") as stream:
@@ -183,8 +183,10 @@ def create(snow, evidence):
         })
         order = {
             "request": checked(response.get("request_id"), SYS_ID, "ServiceNow REQ ID"),
-            "approver": approver, "execution": execution,
+            "execution": execution,
         }
+        if approver is not None:
+            order["approver"] = approver
         write(request_file, order)
 
     for _ in range(12):
@@ -253,11 +255,25 @@ def journal_entries(snow, ticket, query=""):
     return rows
 
 
-def prepare_comment_request(snow, evidence):
+def prepare_handoff(snow, evidence):
     ticket = load(evidence / "snow-ticket.json")
     feature_commit = checked(os.environ.get("FEATURE_COMMIT"), COMMIT, "feature commit")
     handoff = upload_request(snow, evidence, ticket, feature_commit)
     (evidence / "snow-handoff-digest").write_text(handoff_digest(handoff) + "\n", encoding="utf-8")
+
+
+def receive_handoff(snow, evidence):
+    sys_id = checked(os.environ.get("RITM_SYS_ID"), SYS_ID, "RITM ID")
+    number = checked(os.environ.get("RITM_NUMBER"), RITM, "RITM number")
+    digest = checked(os.environ.get("REQUEST_DIGEST"), r"[a-f0-9]{64}", "request metadata checksum")
+    item = snow.call(
+        "GET", f"{ITEM_TABLE}/{sys_id}", sysparm_fields="number,cat_item,sys_created_by",
+    )
+    creator = item.get("sys_created_by")
+    if not creator or item.get("number") != number or reference(item, "cat_item") != CATALOG_ITEM:
+        raise ValueError("The requested item does not belong to the ServiceNow catalog workflow.")
+    restore_request(snow, evidence, number, sys_id, None, creator, digest)
+    print(f"Verified request metadata for {number}.")
 
 
 def receive_comment_request(snow, evidence):
@@ -416,8 +432,10 @@ def restore_request(snow, evidence, number, sys_id, approver, creator, expected_
         raise ValueError("The ServiceNow attachment does not match the request that Harness recorded.")
     ticket = handoff["ticket"]
     request = handoff["request"]
-    if (ticket["number"], ticket["sys_id"], ticket["approver"]) != (number, sys_id, approver):
-        raise ValueError("The request metadata does not match the ServiceNow approval.")
+    if (ticket["number"], ticket["sys_id"]) != (number, sys_id):
+        raise ValueError("The request metadata does not match the ServiceNow RITM.")
+    if approver is not None and ticket.get("approver") != approver:
+        raise ValueError("The request metadata does not match the ServiceNow approver.")
     if (request["environment"], request["requestId"], request["terraformFile"]) != ("dev", number, f"{number}.tf"):
         raise ValueError("The request metadata does not identify the expected dev Terraform file.")
     feature_commit = checked(handoff["feature_commit"], COMMIT, "feature commit")
@@ -457,7 +475,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = {
         "create": create, "request-approval": request_approval, "receive-approval": receive_approval,
-        "verify": verify_approval, "prepare-comment-request": prepare_comment_request,
+        "verify": verify_approval, "prepare-handoff": prepare_handoff, "receive-handoff": receive_handoff,
+        "prepare-comment-request": prepare_handoff,
         "receive-comment-request": receive_comment_request,
         "wait-for-comment": wait_for_comment, "verify-comment": verify_comment,
     }

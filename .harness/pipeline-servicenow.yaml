@@ -1,5 +1,5 @@
 pipeline:
-  name: Provision Azure Function with ServiceNow approval
+  name: Provision Azure Function with ServiceNow tracking
   identifier: Provision_Azure_Function_ServiceNow
   projectIdentifier: ValleyBankInfra
   orgIdentifier: Valley_Bank
@@ -89,7 +89,6 @@ pipeline:
                       APPLICATION: <+pipeline.variables.application>
                       REQUESTER_EMAIL: <+pipeline.triggeredBy.email>
                       PIPELINE_EXECUTION_ID: <+pipeline.executionId>
-                      SN_APPROVER: <+variable.ValleyAzureFunctionServiceNowApprover>
                     command: |-
                       set -euo pipefail
                       umask 077
@@ -245,12 +244,10 @@ pipeline:
                       umask 077
                       ticket="$(jq -er '.number' run/evidence/snow-ticket.json)"
                       export FEATURE_COMMIT="$(git -C resources-src rev-parse --verify "refs/heads/idp/dev/$ticket^{commit}")"
-                      python3 harness-src/scripts/servicenow-ritm.py prepare-comment-request run/evidence
+                      python3 harness-src/scripts/servicenow-ritm.py prepare-handoff run/evidence
                       export RequestDigest="$(cat run/evidence/snow-handoff-digest)"
-                      export ApprovalMarker="${RequestDigest:0:16}"
                     outputVariables:
                       - name: RequestDigest
-                      - name: ApprovalMarker
               - step:
                   name: Post the failure on the RITM
                   identifier: UpdateRitmFailure
@@ -276,7 +273,7 @@ pipeline:
           execution:
             steps:
               - step:
-                  name: Post the plan summary and approval instructions
+                  name: Post the plan summary
                   identifier: PostPlanSummary
                   type: ServiceNowUpdate
                   timeout: 5m
@@ -288,8 +285,6 @@ pipeline:
                     fields:
                       - name: comments
                         value: |-
-                          Approval requested by Harness run <+pipeline.executionId> (<+pipeline.stages.Function.spec.execution.steps.SaveRequest.output.outputVariables.ApprovalMarker>)
-
                           Terraform resource changes for <+pipeline.stages.Function.spec.execution.steps.CreateRitm.output.outputVariables.RitmNumber>
                           Create <+pipeline.stages.Function.spec.execution.steps.Plan.output.outputVariables.CreateSummary>
                           Update <+pipeline.stages.Function.spec.execution.steps.Plan.output.outputVariables.UpdateSummary>
@@ -297,9 +292,9 @@ pipeline:
                           Replace <+pipeline.stages.Function.spec.execution.steps.Plan.output.outputVariables.ReplaceSummary>
 
                           Feature branch: https://github.com/at-ul/valley-azure-function-resources/tree/<+pipeline.stages.Function.spec.execution.steps.Generate.output.outputVariables.FeatureBranch>
-                          The designated approver can approve by posting approved as the entire Additional comments entry on this RITM. Harness will generate a fresh plan, apply it, and post the result here.
+                          Harness will generate a fresh plan, apply it, and post the result here.
     - stage:
-        name: Wait for the ServiceNow comment and apply
+        name: Plan again and apply the Azure Function
         identifier: ApplyFunction
         type: IDP
         delegateSelectors: [valley-idp-runner]
@@ -329,8 +324,8 @@ pipeline:
                       spec:
                         branch: main
               - step:
-                  name: Recover the RITM and locate the approval prompt
-                  identifier: ReceiveCommentRequest
+                  name: Recover the RITM and verify the request metadata
+                  identifier: ReceiveRequest
                   type: Run
                   timeout: 3m
                   spec:
@@ -343,27 +338,13 @@ pipeline:
                       RITM_NUMBER: <+pipeline.stages.Function.spec.execution.steps.CreateRitm.output.outputVariables.RitmNumber>
                       REQUEST_DIGEST: <+pipeline.stages.Function.spec.execution.steps.SaveRequest.output.outputVariables.RequestDigest>
                       PIPELINE_EXECUTION_ID: <+pipeline.executionId>
-                      SN_APPROVER: <+variable.ValleyAzureFunctionServiceNowApprover>
                     command: |-
                       set -euo pipefail
                       umask 077
-                      python3 harness-src/scripts/servicenow-ritm.py receive-comment-request run/evidence
+                      python3 harness-src/scripts/servicenow-ritm.py receive-handoff run/evidence
                       export FeatureBranch="idp/dev/$(jq -er '.number' run/evidence/snow-ticket.json)"
                     outputVariables:
                       - name: FeatureBranch
-              - step:
-                  name: Wait for the ServiceNow approval comment
-                  identifier: WaitForApproval
-                  type: Run
-                  timeout: 4h15m
-                  spec:
-                    shell: Bash
-                    envVariables:
-                      SN_CLIENT_ID: <+secrets.getValue("Harness-ServiceNow_Client_ID")>
-                      SN_CLIENT_SECRET: <+secrets.getValue("Harness-ServiceNow_Client_Secret")>
-                      SN_REFRESH_TOKEN: <+secrets.getValue("Harness-ServiceNow_Token_URL")>
-                    command: |-
-                      python3 harness-src/scripts/servicenow-ritm.py wait-for-comment run/evidence
               - step:
                   name: Check out the dev environment branch
                   identifier: CloneResources
@@ -387,7 +368,7 @@ pipeline:
                     build:
                       type: branch
                       spec:
-                        branch: <+execution.steps.ReceiveCommentRequest.output.outputVariables.FeatureBranch>
+                        branch: <+execution.steps.ReceiveRequest.output.outputVariables.FeatureBranch>
               - step:
                   name: Check out the pinned Terraform module
                   identifier: CloneModule
@@ -465,15 +446,10 @@ pipeline:
                   timeout: 35m
                   spec:
                     shell: Bash
-                    envVariables:
-                      SN_CLIENT_ID: <+secrets.getValue("Harness-ServiceNow_Client_ID")>
-                      SN_CLIENT_SECRET: <+secrets.getValue("Harness-ServiceNow_Client_Secret")>
-                      SN_REFRESH_TOKEN: <+secrets.getValue("Harness-ServiceNow_Token_URL")>
                     command: |-
                       set -euo pipefail
                       umask 077
                       source harness-src/scripts/terraform-env.sh
-                      python3 harness-src/scripts/servicenow-ritm.py verify-comment run/evidence
                       jq -e '.applyable and (.changes | length > 0)' run/evidence/plan-summary.json > /dev/null
                       digest="$(jq -er '.sha256' run/evidence/plan-summary.json)"
                       printf '%s  %s\n' "$digest" run/config/create.tfplan | sha256sum -c -
@@ -520,7 +496,7 @@ pipeline:
                   timeout: 3m
                   when:
                     stageStatus: Failure
-                    condition: <+execution.steps.ReceiveCommentRequest.status> == "SUCCEEDED"
+                    condition: <+execution.steps.ReceiveRequest.status> == "SUCCEEDED"
                   spec:
                     shell: Bash
                     envVariables:

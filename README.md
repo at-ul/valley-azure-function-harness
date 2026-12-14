@@ -1,20 +1,14 @@
 # ValleyBankInfra Azure Functions in Harness
 
-## ServiceNow comment approval workflow
+## ServiceNow plan and apply workflow
 
 The copied workflow `Valley_Azure_Function_ServiceNow` runs
 `Provision_Azure_Function_ServiceNow`. It creates a RITM and
-`idp/dev/<RITM>`, posts a summary of resource names and actions using Harness
-ServiceNow Update, and prompts the
-designated ServiceNow approver to post `approved` as an Additional comment on
-the RITM. Harness checks the RITM journal every 30 seconds for up to four
-hours. It accepts the designated approver's comment if it was posted after
-the approval prompt. The run then generates a fresh plan, applies that plan,
-verifies the Function App, pushes the merge to `dev`, and posts the result
-using ServiceNow Update. The full Terraform plan stays in the Harness log.
-
-The ServiceNow integration user needs read access to the RITM comment journal
-and the designated approver's ServiceNow username.
+`idp/dev/<RITM>`, and posts a summary of resource names and actions using
+Harness ServiceNow Update. After ServiceNow accepts the summary, Harness
+generates a fresh plan, applies that plan, verifies the dev Function App,
+pushes the merge to `dev`, and posts the result using ServiceNow Update.
+The full Terraform plan stays in the Harness log.
 
 ### Webhook alternative
 
