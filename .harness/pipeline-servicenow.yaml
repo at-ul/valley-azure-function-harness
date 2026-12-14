@@ -278,6 +278,7 @@ pipeline:
                   spec:
                     connectorRef: ValleyGolenPath
                     ticketType: sc_req_item
+                    useServiceNowTemplate: false
                     ticketNumber: <+pipeline.stages.Function.spec.execution.steps.CreateRitm.output.outputVariables.RitmNumber>
                     fields:
                       - name: comments
@@ -293,7 +294,7 @@ pipeline:
                           Feature branch: https://github.com/at-ul/valley-azure-function-resources/tree/<+pipeline.stages.Function.spec.execution.steps.Generate.output.outputVariables.FeatureBranch>
                           The designated approver can approve by posting approved as the entire Additional comments entry on this RITM. Harness will generate a fresh plan, apply it, and post the result here.
     - stage:
-        name: Wait for the ServiceNow comment, then plan and apply
+        name: Wait for the ServiceNow comment and apply
         identifier: ApplyFunction
         type: IDP
         delegateSelectors: [valley-idp-runner]
@@ -538,6 +539,7 @@ pipeline:
                   spec:
                     connectorRef: ValleyGolenPath
                     ticketType: sc_req_item
+                    useServiceNowTemplate: false
                     ticketNumber: <+pipeline.stages.Function.spec.execution.steps.CreateRitm.output.outputVariables.RitmNumber>
                     fields:
                       - name: comments

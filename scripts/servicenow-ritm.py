@@ -280,7 +280,7 @@ def receive_comment_request(snow, evidence):
     marker = f"Approval requested by Harness run {execution}"
     rows = journal_entries(snow, ticket, f"^valueSTARTSWITH{marker}")
     entry = exact_record([
-        row for row in rows if row.get("value", "").startswith(marker + "\n")
+        row for row in rows if row.get("value", "").splitlines()[:1] == [marker]
         and row.get("element_id") == sys_id and row.get("element") == "comments"
         and row.get("sys_created_by") == creator
     ], "approval prompt comment written by the ServiceNow integration")
