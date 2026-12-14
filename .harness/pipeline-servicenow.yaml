@@ -22,7 +22,7 @@ pipeline:
     - {name: cosmos_access, type: String, value: '<+input>'}
   stages:
     - stage:
-        name: Plan and provision with ServiceNow approval
+        name: Plan and request ServiceNow approval
         identifier: Function
         type: IDP
         delegateSelectors: [valley-idp-runner]
@@ -232,97 +232,9 @@ pipeline:
                     command: |-
                       set -euo pipefail
                       umask 077
+                      ticket="$(jq -er '.number' run/evidence/snow-ticket.json)"
+                      export FEATURE_COMMIT="$(git -C resources-src rev-parse --verify "refs/heads/idp/dev/$ticket^{commit}")"
                       python3 harness-src/scripts/servicenow-ritm.py request-approval run/evidence
-              - step:
-                  name: Wait for the ServiceNow approver
-                  identifier: WaitForApproval
-                  type: Run
-                  timeout: 4h15m
-                  spec:
-                    shell: Bash
-                    envVariables:
-                      SN_CLIENT_ID: <+secrets.getValue("Harness-ServiceNow_Client_ID")>
-                      SN_CLIENT_SECRET: <+secrets.getValue("Harness-ServiceNow_Client_Secret")>
-                      SN_REFRESH_TOKEN: <+secrets.getValue("Harness-ServiceNow_Token_URL")>
-                    command: |-
-                      python3 harness-src/scripts/servicenow-ritm.py wait run/evidence
-              - step:
-                  name: Apply the saved plan
-                  identifier: Apply
-                  type: Run
-                  timeout: 35m
-                  spec:
-                    shell: Bash
-                    envVariables:
-                      SN_CLIENT_ID: <+secrets.getValue("Harness-ServiceNow_Client_ID")>
-                      SN_CLIENT_SECRET: <+secrets.getValue("Harness-ServiceNow_Client_Secret")>
-                      SN_REFRESH_TOKEN: <+secrets.getValue("Harness-ServiceNow_Token_URL")>
-                    command: |-
-                      set -euo pipefail
-                      umask 077
-                      source harness-src/scripts/terraform-env.sh
-                      python3 harness-src/scripts/servicenow-ritm.py verify run/evidence
-                      digest="$(jq -er '.sha256' run/evidence/plan-summary.json)"
-                      printf '%s  %s\n' "$digest" run/config/create.tfplan | sha256sum -c -
-                      terraform -chdir=run/config apply -input=false -lock-timeout=5m -no-color create.tfplan > run/apply.log 2>&1 || {
-                        grep -A8 -E '^Error:|^[[:space:]]+Status:' run/apply.log || true
-                        exit 1
-                      }
-                      grep -E 'Creation complete|Apply complete' run/apply.log
-              - step:
-                  name: Verify the Azure Function App
-                  identifier: Verify
-                  type: Run
-                  spec:
-                    shell: Bash
-                    command: |-
-                      set -euo pipefail
-                      source harness-src/scripts/terraform-env.sh
-                      run/venv/bin/python harness-src/scripts/lifecycle.py verify "$PWD/run/config" "$PWD/run/evidence"
-                      export FunctionUrl="$(jq -er '"https://" + .functionHostname' run/evidence/provision-result.json)"
-                      target="$(jq -er '.environment' run/evidence/request.json)"
-                      ticket="$(jq -er '.number' run/evidence/snow-ticket.json)"
-                      destination="$(bash harness-src/scripts/prepare-publication.sh resources-src run/config run/evidence path "$ticket")"
-                      export ResourceDirectory="https://github.com/at-ul/valley-azure-function-resources/tree/$target/${destination%/*}"
-                      export ResourceFileUrl="https://github.com/at-ul/valley-azure-function-resources/blob/$target/$destination"
-                    outputVariables:
-                      - name: FunctionUrl
-                      - name: ResourceDirectory
-                      - name: ResourceFileUrl
-              - step:
-                  name: Prepare the approved merge commit
-                  identifier: PrepareMerge
-                  type: Run
-                  spec:
-                    shell: Bash
-                    command: |-
-                      set -euo pipefail
-                      ticket="$(jq -er '.number' run/evidence/snow-ticket.json)"
-                      bash harness-src/scripts/prepare-publication.sh resources-src run/config run/evidence merge "$ticket"
-              - step:
-                  name: Publish the merge to the selected environment branch
-                  identifier: PublishMerge
-                  type: DirectPush
-                  spec:
-                    connectorType: Github
-                    connectorRef: Valley_GitHub_At_Ul
-                    organization: at-ul
-                    repository: valley-azure-function-resources
-                    codeDirectory: resources-src
-                    branch: <+pipeline.variables.environment>
-              - step:
-                  name: Post the successful apply on the RITM
-                  identifier: UpdateRitm
-                  type: Run
-                  timeout: 3m
-                  spec:
-                    shell: Bash
-                    envVariables:
-                      SN_CLIENT_ID: <+secrets.getValue("Harness-ServiceNow_Client_ID")>
-                      SN_CLIENT_SECRET: <+secrets.getValue("Harness-ServiceNow_Client_Secret")>
-                      SN_REFRESH_TOKEN: <+secrets.getValue("Harness-ServiceNow_Token_URL")>
-                    command: |-
-                      python3 harness-src/scripts/servicenow-ritm.py success run/evidence
               - step:
                   name: Post the failure on the RITM
                   identifier: UpdateRitmFailure
@@ -337,5 +249,6 @@ pipeline:
                       SN_CLIENT_ID: <+secrets.getValue("Harness-ServiceNow_Client_ID")>
                       SN_CLIENT_SECRET: <+secrets.getValue("Harness-ServiceNow_Client_Secret")>
                       SN_REFRESH_TOKEN: <+secrets.getValue("Harness-ServiceNow_Token_URL")>
+                      PIPELINE_EXECUTION_ID: <+pipeline.executionId>
                     command: |-
                       python3 harness-src/scripts/servicenow-ritm.py failure run/evidence

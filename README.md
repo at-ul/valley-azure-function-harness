@@ -1,5 +1,33 @@
 # ValleyBankInfra Azure Functions in Harness
 
+## ServiceNow approval workflow
+
+The copied workflow `Valley_Azure_Function_ServiceNow` runs
+`Provision_Azure_Function_ServiceNow`. It creates a RITM and
+`idp/dev/<RITM>`, posts the Terraform plan as text, requests approval and
+ends. The RITM's JSON attachment carries the request and the published commit
+to the apply run.
+
+ServiceNow sends the approval record sys_id to the Harness trigger
+`ServiceNowAzureFunctionApproved`. The separate
+`Apply_Azure_Function_ServiceNow` pipeline verifies the RITM and approver,
+plans from the recorded feature commit, applies its fresh plan, verifies the
+Function App, pushes the merge to `dev`, and comments on the RITM.
+
+To configure ServiceNow, use the v3 webhook URL from the Harness trigger for
+the outbound REST Message named `ValleyBankInfra Azure Function approval`.
+Give it a POST method named `Post` with an `application/json` content type.
+Keep the generated URL in that ServiceNow REST Message. If the account
+enforces authorization for custom webhooks, configure a Harness API token
+with execute permission on the apply pipeline only.
+
+Add an active advanced Business Rule on `sysapproval_approver`, with
+**After** and **Update** selected, using
+`scripts/servicenow-approval-business-rule.js`. The rule checks the transition
+to Approved and the RITM's catalog item, title, and integration creator before
+sending the webhook. A pilot RITM from before this setup lacks the metadata
+attachment and cannot trigger apply.
+
 Request a private Azure Function App in the Harness IDP form. The form offers
 development-only Blob Storage and Cosmos DB for NoSQL access with explicit
 read or read/write selections.
