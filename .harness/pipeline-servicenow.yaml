@@ -130,7 +130,16 @@ pipeline:
                       python3 -m venv run/venv
                       run/venv/bin/pip -q install -r harness-src/requirements.txt
                       [[ "$REQUEST_ID" =~ ^RITM[0-9]+$ ]]
-                      run/venv/bin/python harness-src/scripts/codegen.py --resources resources-src --module module-src --output run/config --evidence run/evidence
+                      for attempt in 1 2 3; do
+                        if run/venv/bin/python harness-src/scripts/codegen.py --resources resources-src --module module-src --output run/config --evidence run/evidence 2>run/discovery-error.log; then
+                          break
+                        fi
+                        cat run/discovery-error.log >&2
+                        if [ "$attempt" -eq 3 ] || ! grep -Eq '^Request rejected: Azure discovery (returned no usable response|for .* returned HTTP (429|50[0234])\.)' run/discovery-error.log; then
+                          exit 1
+                        fi
+                        sleep "$((attempt * 5))"
+                      done
                       printf '%s\n' "Onboarded Terraform files from $ENVIRONMENT:"
                       for file in backend.tf providers.tf; do
                         cp "resources-src/terraform/$file" "run/config/$file"
