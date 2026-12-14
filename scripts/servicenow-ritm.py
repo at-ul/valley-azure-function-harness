@@ -263,7 +263,6 @@ def prepare_comment_request(snow, evidence):
 def receive_comment_request(snow, evidence):
     sys_id = checked(os.environ.get("RITM_SYS_ID"), SYS_ID, "RITM ID")
     number = checked(os.environ.get("RITM_NUMBER"), RITM, "RITM number")
-    execution = checked(os.environ.get("PIPELINE_EXECUTION_ID"), r"[A-Za-z0-9_-]{1,64}", "Harness execution ID")
     digest = checked(os.environ.get("REQUEST_DIGEST"), r"[a-f0-9]{64}", "request metadata checksum")
     item = snow.call(
         "GET", f"{ITEM_TABLE}/{sys_id}", sysparm_fields="number,cat_item,sys_created_by",
@@ -274,8 +273,7 @@ def receive_comment_request(snow, evidence):
     approver = lookup_approver(snow)
     restore_request(snow, evidence, number, sys_id, approver, creator, digest)
     ticket = load(evidence / "snow-ticket.json")
-    if ticket["execution"] != execution:
-        raise ValueError("The request metadata does not belong to this Harness run.")
+    execution = checked(ticket.get("execution"), r"[A-Za-z0-9_-]{1,64}", "planning execution ID")
     user = snow.call(
         "GET", f"/api/now/table/sys_user/{approver}", sysparm_fields="user_name",
     )
