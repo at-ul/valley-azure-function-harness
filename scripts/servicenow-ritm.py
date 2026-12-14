@@ -246,7 +246,7 @@ def journal_entries(snow, ticket, query=""):
     sys_id = checked(ticket["sys_id"], SYS_ID, "RITM ID")
     rows = snow.call(
         "GET", JOURNAL_TABLE, sysparm_query=f"element_id={sys_id}^element=comments{query}",
-        sysparm_fields=JOURNAL_FIELDS, sysparm_limit=100,
+        sysparm_fields=JOURNAL_FIELDS, sysparm_limit=100, sysparm_exclude_reference_link="true",
     )
     if not isinstance(rows, list):
         raise ValueError("ServiceNow did not return a readable RITM comment list.")
@@ -281,10 +281,13 @@ def receive_comment_request(snow, evidence):
     )
     username = checked(user.get("user_name"), r"[A-Za-z0-9_.@+-]{1,128}", "ServiceNow approver username")
     marker = f"Approval requested by Harness run {execution} ({digest[:16]})"
-    rows = journal_entries(snow, ticket, f"^valueSTARTSWITH{marker}")
+    rows = journal_entries(snow, ticket, "^ORDERBYDESCsys_created_on")
+    print(f"ServiceNow returned {len(rows)} journal entries for {number}.", flush=True)
+    if not rows:
+        raise ValueError(f"The ServiceNow connector cannot read the published RITM comments for {number}.")
     entry = exact_record([
-        row for row in rows if row.get("value", "").splitlines()[:1] == [marker]
-        and row.get("element_id") == sys_id and row.get("element") == "comments"
+        row for row in rows if (row.get("value") or "").strip().splitlines()[:1] == [marker]
+        and reference(row, "element_id") == sys_id and row.get("element") == "comments"
     ], "approval prompt comment for this Harness execution")
     posted_at = checked(entry.get("sys_created_on"), JOURNAL_TIMESTAMP, "approval prompt timestamp")
     write(evidence / "snow-comment-prompt.json", {"username": username, "posted_at": posted_at})
@@ -293,7 +296,7 @@ def receive_comment_request(snow, evidence):
 def is_approval_comment(row, ticket, prompt):
     posted_at = row.get("sys_created_on", "")
     return (
-        row.get("element_id") == ticket["sys_id"] and row.get("element") == "comments"
+        reference(row, "element_id") == ticket["sys_id"] and row.get("element") == "comments"
         and row.get("sys_created_by", "").casefold() == prompt["username"].casefold()
         and re.fullmatch(JOURNAL_TIMESTAMP, posted_at) and posted_at > prompt["posted_at"]
         and row.get("value", "").strip().casefold() == "approved"
