@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Order the Harness Request item and verify approval when ServiceNow triggers apply."""
+"""Order the Harness Request item and verify its ServiceNow approval."""
 
 import argparse
 import json
@@ -16,6 +16,11 @@ INSTANCE = "https://ahead3.service-now.com"
 CATALOG_ITEM = "f210e7153b099b10b2b3801f23e45a2b"
 ITEM_TABLE = "/api/now/table/sc_req_item"
 APPROVAL_TABLE = "/api/now/table/sysapproval_approver"
+JOURNAL_TABLE = "/api/now/table/sys_journal_field"
+JOURNAL_FIELDS = "sys_id,element,element_id,sys_created_by,sys_created_on,value"
+JOURNAL_TIMESTAMP = r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}"
+APPROVAL_SECONDS = 4 * 60 * 60
+POLL_SECONDS = 30
 ATTACHMENTS = "/api/now/attachment"
 HANDOFF_FILE = "valley-azure-function-dev.json"
 TICKET_PREFIX = "ValleyBankInfra Azure Function dev"
@@ -219,22 +224,109 @@ def run_url(pipeline, execution):
     return f"{HARNESS}/{pipeline}/executions/{execution}/pipeline"
 
 
-def request_approval(snow, evidence):
+def post_plan(snow, evidence, feature_commit):
     ticket = load(evidence / "snow-ticket.json")
-    approval_file = evidence / "snow-approval.json"
     plan = load(evidence / "plan-summary.json")
     if not plan["applyable"] or not plan["changes"]:
         raise ValueError("Terraform did not produce an applyable plan.")
-    if approval_file.exists():
-        return
     branch = f"idp/dev/{ticket['number']}"
-    feature_commit = checked(os.environ.get("FEATURE_COMMIT"), COMMIT, "feature commit")
     lines = plan_comments((evidence / "plan.txt").read_text(encoding="utf-8"))
     if not lines:
         raise ValueError("The plain-text Terraform plan is empty.")
-    # Avoid repeating writes after an ambiguous response on a step retry.
-    with (evidence / "snow-approval-started").open("x", encoding="utf-8") as stream:
-        stream.write(feature_commit)
+    for index, section in enumerate(lines, 1):
+        snow.comment(ticket, (
+            f"Terraform plan {index}/{len(lines)} for {ticket['number']}\n"
+            f"Branch: {GITHUB}/tree/{branch}\n"
+            f"Feature commit: {feature_commit}\n\n{section}"
+        ))
+
+
+def journal_entries(snow, ticket, query=""):
+    sys_id = checked(ticket["sys_id"], SYS_ID, "RITM ID")
+    rows = snow.call(
+        "GET", JOURNAL_TABLE, sysparm_query=f"element_id={sys_id}^element=comments{query}",
+        sysparm_fields=JOURNAL_FIELDS, sysparm_limit=100,
+    )
+    if not isinstance(rows, list):
+        raise ValueError("ServiceNow did not return a readable RITM comment list.")
+    return rows
+
+
+def prepare_comment_request(snow, evidence):
+    ticket = load(evidence / "snow-ticket.json")
+    feature_commit = checked(os.environ.get("FEATURE_COMMIT"), COMMIT, "feature commit")
+    upload_request(snow, evidence, ticket, feature_commit)
+
+
+def receive_comment_request(snow, evidence):
+    sys_id = checked(os.environ.get("RITM_SYS_ID"), SYS_ID, "RITM ID")
+    number = checked(os.environ.get("RITM_NUMBER"), RITM, "RITM number")
+    execution = checked(os.environ.get("PIPELINE_EXECUTION_ID"), r"[A-Za-z0-9_-]{1,64}", "Harness execution ID")
+    item = snow.call(
+        "GET", f"{ITEM_TABLE}/{sys_id}", sysparm_fields="number,cat_item,sys_created_by",
+    )
+    creator = item.get("sys_created_by")
+    if not creator or item.get("number") != number or reference(item, "cat_item") != CATALOG_ITEM:
+        raise ValueError("The requested item does not belong to the ServiceNow catalog workflow.")
+    approver = lookup_approver(snow)
+    restore_request(snow, evidence, number, sys_id, approver, creator)
+    ticket = load(evidence / "snow-ticket.json")
+    if ticket["execution"] != execution:
+        raise ValueError("The request metadata does not belong to this Harness run.")
+    user = snow.call(
+        "GET", f"/api/now/table/sys_user/{approver}", sysparm_fields="user_name",
+    )
+    username = checked(user.get("user_name"), r"[A-Za-z0-9_.@+-]{1,128}", "ServiceNow approver username")
+    marker = f"Approval requested by Harness run {execution}"
+    rows = journal_entries(snow, ticket, f"^valueSTARTSWITH{marker}")
+    entry = exact_record([
+        row for row in rows if row.get("value", "").startswith(marker + "\n")
+        and row.get("element_id") == sys_id and row.get("element") == "comments"
+        and row.get("sys_created_by") == creator
+    ], "approval prompt comment written by the ServiceNow integration")
+    posted_at = checked(entry.get("sys_created_on"), JOURNAL_TIMESTAMP, "approval prompt timestamp")
+    write(evidence / "snow-comment-prompt.json", {"username": username, "posted_at": posted_at})
+
+
+def is_approval_comment(row, ticket, prompt):
+    posted_at = row.get("sys_created_on", "")
+    return (
+        row.get("element_id") == ticket["sys_id"] and row.get("element") == "comments"
+        and row.get("sys_created_by", "").casefold() == prompt["username"].casefold()
+        and re.fullmatch(JOURNAL_TIMESTAMP, posted_at) and posted_at > prompt["posted_at"]
+        and row.get("value", "").strip().casefold() == "approved"
+    )
+
+
+def wait_for_comment(snow, evidence):
+    ticket = load(evidence / "snow-ticket.json")
+    prompt = load(evidence / "snow-comment-prompt.json")
+    deadline = time.monotonic() + APPROVAL_SECONDS
+    print(f"Waiting for the designated approver to comment approved on {ticket['number']}.", flush=True)
+    query = f"^sys_created_by={prompt['username']}^sys_created_on>{prompt['posted_at']}^ORDERBYDESCsys_created_on"
+    while time.monotonic() < deadline:
+        rows = journal_entries(snow, ticket, query)
+        approval = next((row for row in rows if is_approval_comment(row, ticket, prompt)), None)
+        if approval:
+            comment_id = checked(approval.get("sys_id"), SYS_ID, "approval comment ID")
+            write(evidence / "snow-comment-approval.json", {"id": comment_id})
+            print(f"Verified the designated approver's comment on {ticket['number']}.")
+            return
+        time.sleep(POLL_SECONDS)
+    raise ValueError(f"Comment approval for {ticket['number']} timed out after four hours.")
+
+
+def verify_comment(snow, evidence):
+    ticket = load(evidence / "snow-ticket.json")
+    prompt = load(evidence / "snow-comment-prompt.json")
+    approval = load(evidence / "snow-comment-approval.json")
+    comment_id = checked(approval.get("id"), SYS_ID, "approval comment ID")
+    entry = snow.call("GET", f"{JOURNAL_TABLE}/{comment_id}", sysparm_fields=JOURNAL_FIELDS)
+    if not is_approval_comment(entry, ticket, prompt):
+        raise ValueError(f"The ServiceNow approval comment no longer qualifies for {ticket['number']}.")
+
+
+def upload_request(snow, evidence, ticket, feature_commit):
     handoff = {
         "ticket": ticket, "feature_commit": feature_commit,
         "request": load(evidence / "request.json"), "manifest": load(evidence / "manifest.json"),
@@ -243,16 +335,23 @@ def request_approval(snow, evidence):
     attachment_id = checked(attachment.get("sys_id"), SYS_ID, "ServiceNow attachment ID")
     if snow.download_handoff(attachment_id) != handoff:
         raise ValueError("ServiceNow did not retain the request metadata.")
+
+
+def request_approval(snow, evidence):
+    ticket = load(evidence / "snow-ticket.json")
+    approval_file = evidence / "snow-approval.json"
+    if approval_file.exists():
+        return
+    feature_commit = checked(os.environ.get("FEATURE_COMMIT"), COMMIT, "feature commit")
+    # Avoid repeating writes after an ambiguous response on a step retry.
+    with (evidence / "snow-approval-started").open("x", encoding="utf-8") as stream:
+        stream.write(feature_commit)
+    upload_request(snow, evidence, ticket, feature_commit)
     marker = f"{TICKET_PREFIX} [{ticket['number']}]"
     snow.call("PATCH", f"{ITEM_TABLE}/{ticket['sys_id']}", {"short_description": marker})
     if snow.call("GET", f"{ITEM_TABLE}/{ticket['sys_id']}", sysparm_fields="short_description").get("short_description") != marker:
         raise ValueError("ServiceNow did not retain the RITM title needed by the approval event.")
-    for index, section in enumerate(lines, 1):
-        snow.comment(ticket, (
-            f"Terraform plan {index}/{len(lines)} for {ticket['number']}\n"
-            f"Branch: {GITHUB}/tree/{branch}\n"
-            f"Feature commit: {feature_commit}\n\n{section}"
-        ))
+    post_plan(snow, evidence, feature_commit)
     result = snow.call("POST", APPROVAL_TABLE, {
         "sysapproval": ticket["sys_id"], "approver": ticket["approver"], "state": "requested",
     })
@@ -289,6 +388,12 @@ def receive_approval(snow, evidence):
     if (not creator or creator != item.get("sys_created_by") or reference(item, "cat_item") != CATALOG_ITEM
             or item.get("short_description") != f"{TICKET_PREFIX} [{number}]"):
         raise ValueError("The approval does not belong to the ValleyBankInfra Azure Function workflow.")
+    feature_commit = restore_request(snow, evidence, number, sys_id, approver, creator)
+    write(evidence / "snow-approval.json", {"id": approval_id, "feature_commit": feature_commit})
+    print(f"Received ServiceNow approval for {number}.")
+
+
+def restore_request(snow, evidence, number, sys_id, approver, creator):
     attachment = exact_record(snow.call(
         "GET", ATTACHMENTS, sysparm_query=f"table_name=sc_req_item^table_sys_id={sys_id}^file_name={HANDOFF_FILE}",
         sysparm_limit=2,
@@ -305,9 +410,9 @@ def receive_approval(snow, evidence):
     feature_commit = checked(handoff["feature_commit"], COMMIT, "feature commit")
     write(evidence / "request.json", request)
     write(evidence / "manifest.json", handoff["manifest"])
-    write(evidence / "snow-approval.json", {"id": approval_id, "feature_commit": feature_commit})
     write(evidence / "snow-ticket.json", ticket)
-    print(f"Received ServiceNow approval for {number}.")
+    write(evidence / "snow-feature.json", {"feature_commit": feature_commit})
+    return feature_commit
 
 
 def verify_approval(snow, evidence):
@@ -337,14 +442,16 @@ def notify(snow, evidence, outcome):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("create", "request-approval", "receive-approval", "verify", "success", "failure"))
+    actions = {
+        "create": create, "request-approval": request_approval, "receive-approval": receive_approval,
+        "verify": verify_approval, "prepare-comment-request": prepare_comment_request,
+        "receive-comment-request": receive_comment_request,
+        "wait-for-comment": wait_for_comment, "verify-comment": verify_comment,
+    }
+    parser.add_argument("action", choices=(*actions, "success", "failure"))
     parser.add_argument("evidence", type=Path)
     args = parser.parse_args()
     args.evidence.mkdir(parents=True, exist_ok=True)
-    actions = {
-        "create": create, "request-approval": request_approval, "receive-approval": receive_approval,
-        "verify": verify_approval,
-    }
     try:
         snow = ServiceNow()
         if args.action in actions:

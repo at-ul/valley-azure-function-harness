@@ -22,7 +22,7 @@ pipeline:
     - {name: cosmos_access, type: String, value: '<+input>'}
   stages:
     - stage:
-        name: Plan and request ServiceNow approval
+        name: Create the RITM and plan the Azure Function
         identifier: Function
         type: IDP
         delegateSelectors: [valley-idp-runner]
@@ -95,9 +95,11 @@ pipeline:
                       umask 077
                       python3 harness-src/scripts/servicenow-ritm.py create run/evidence
                       export RitmNumber="$(jq -er '.number' run/evidence/snow-ticket.json)"
+                      export RitmSysId="$(jq -er '.sys_id' run/evidence/snow-ticket.json)"
                       export RitmUrl="$(jq -er '"https://ahead3.service-now.com/sc_req_item.do?sys_id=" + .sys_id' run/evidence/snow-ticket.json)"
                     outputVariables:
                       - name: RitmNumber
+                      - name: RitmSysId
                       - name: RitmUrl
               - step:
                   name: Print request JSON and render Terraform
@@ -215,12 +217,21 @@ pipeline:
                       terraform -chdir=run/config plan -input=false -lock-timeout=5m -out=create.tfplan -no-color
                       terraform -chdir=run/config show -no-color create.tfplan > run/evidence/plan.txt
                       run/venv/bin/python harness-src/scripts/lifecycle.py plan "$PWD/run/config" "$PWD/run/evidence"
-                      export Changes="$(jq -er '.changes | length' run/evidence/plan-summary.json)"
+                      terraform -chdir=run/config show -json create.tfplan |
+                        python3 harness-src/scripts/terraform-plan-comment.py > run/evidence/plan-comment.json
+                      plan_comment=run/evidence/plan-comment.json
+                      export CreateSummary="$(jq -er '.create | "(\(length)) " + join(" | ")' "$plan_comment")"
+                      export UpdateSummary="$(jq -er '.update | "(\(length)) " + join(" | ")' "$plan_comment")"
+                      export DeleteSummary="$(jq -er '.delete | "(\(length)) " + join(" | ")' "$plan_comment")"
+                      export ReplaceSummary="$(jq -er '.replace | "(\(length)) " + join(" | ")' "$plan_comment")"
                     outputVariables:
-                      - name: Changes
+                      - name: CreateSummary
+                      - name: UpdateSummary
+                      - name: DeleteSummary
+                      - name: ReplaceSummary
               - step:
-                  name: Post plan and request ServiceNow approval
-                  identifier: RequestApproval
+                  name: Save the request metadata for the apply stage
+                  identifier: SaveRequest
                   type: Run
                   timeout: 10m
                   spec:
@@ -234,7 +245,7 @@ pipeline:
                       umask 077
                       ticket="$(jq -er '.number' run/evidence/snow-ticket.json)"
                       export FEATURE_COMMIT="$(git -C resources-src rev-parse --verify "refs/heads/idp/dev/$ticket^{commit}")"
-                      python3 harness-src/scripts/servicenow-ritm.py request-approval run/evidence
+                      python3 harness-src/scripts/servicenow-ritm.py prepare-comment-request run/evidence
               - step:
                   name: Post the failure on the RITM
                   identifier: UpdateRitmFailure
@@ -252,3 +263,286 @@ pipeline:
                       PIPELINE_EXECUTION_ID: <+pipeline.executionId>
                     command: |-
                       python3 harness-src/scripts/servicenow-ritm.py failure run/evidence
+    - stage:
+        name: Post the plan summary to ServiceNow
+        identifier: PostPlanToServiceNow
+        type: Approval
+        spec:
+          execution:
+            steps:
+              - step:
+                  name: Post the plan summary and approval instructions
+                  identifier: PostPlanSummary
+                  type: ServiceNowUpdate
+                  timeout: 5m
+                  spec:
+                    connectorRef: ValleyGolenPath
+                    ticketType: sc_req_item
+                    ticketNumber: <+pipeline.stages.Function.spec.execution.steps.CreateRitm.output.outputVariables.RitmNumber>
+                    fields:
+                      - name: comments
+                        value: |-
+                          Approval requested by Harness run <+pipeline.executionId>
+
+                          Terraform resource changes for <+pipeline.stages.Function.spec.execution.steps.CreateRitm.output.outputVariables.RitmNumber>
+                          Create <+pipeline.stages.Function.spec.execution.steps.Plan.output.outputVariables.CreateSummary>
+                          Update <+pipeline.stages.Function.spec.execution.steps.Plan.output.outputVariables.UpdateSummary>
+                          Delete <+pipeline.stages.Function.spec.execution.steps.Plan.output.outputVariables.DeleteSummary>
+                          Replace <+pipeline.stages.Function.spec.execution.steps.Plan.output.outputVariables.ReplaceSummary>
+
+                          Feature branch: https://github.com/at-ul/valley-azure-function-resources/tree/<+pipeline.stages.Function.spec.execution.steps.Generate.output.outputVariables.FeatureBranch>
+                          The designated approver can approve by posting approved as the entire Additional comments entry on this RITM. Harness will generate a fresh plan, apply it, and post the result here.
+    - stage:
+        name: Wait for the ServiceNow comment, then plan and apply
+        identifier: ApplyFunction
+        type: IDP
+        delegateSelectors: [valley-idp-runner]
+        spec:
+          cloneCodebase: false
+          caching:
+            enabled: false
+            paths: []
+          platform:
+            os: Linux
+            arch: Amd64
+          runtime:
+            type: Docker
+            spec: {}
+          execution:
+            steps:
+              - step:
+                  name: Check out workflow and Jinja templates
+                  identifier: CloneHarness
+                  type: GitClone
+                  spec:
+                    connectorRef: Valley_GitHub_At_Ul
+                    repoName: valley-azure-function-harness
+                    cloneDirectory: harness-src
+                    build:
+                      type: branch
+                      spec:
+                        branch: main
+              - step:
+                  name: Recover the RITM and locate the approval prompt
+                  identifier: ReceiveCommentRequest
+                  type: Run
+                  timeout: 3m
+                  spec:
+                    shell: Bash
+                    envVariables:
+                      SN_CLIENT_ID: <+secrets.getValue("Harness-ServiceNow_Client_ID")>
+                      SN_CLIENT_SECRET: <+secrets.getValue("Harness-ServiceNow_Client_Secret")>
+                      SN_REFRESH_TOKEN: <+secrets.getValue("Harness-ServiceNow_Token_URL")>
+                      RITM_SYS_ID: <+pipeline.stages.Function.spec.execution.steps.CreateRitm.output.outputVariables.RitmSysId>
+                      RITM_NUMBER: <+pipeline.stages.Function.spec.execution.steps.CreateRitm.output.outputVariables.RitmNumber>
+                      PIPELINE_EXECUTION_ID: <+pipeline.executionId>
+                      SN_APPROVER: <+variable.ValleyAzureFunctionServiceNowApprover>
+                    command: |-
+                      set -euo pipefail
+                      umask 077
+                      python3 harness-src/scripts/servicenow-ritm.py receive-comment-request run/evidence
+                      export FeatureBranch="idp/dev/$(jq -er '.number' run/evidence/snow-ticket.json)"
+                    outputVariables:
+                      - name: FeatureBranch
+              - step:
+                  name: Wait for the ServiceNow approval comment
+                  identifier: WaitForApproval
+                  type: Run
+                  timeout: 4h15m
+                  spec:
+                    shell: Bash
+                    envVariables:
+                      SN_CLIENT_ID: <+secrets.getValue("Harness-ServiceNow_Client_ID")>
+                      SN_CLIENT_SECRET: <+secrets.getValue("Harness-ServiceNow_Client_Secret")>
+                      SN_REFRESH_TOKEN: <+secrets.getValue("Harness-ServiceNow_Token_URL")>
+                    command: |-
+                      python3 harness-src/scripts/servicenow-ritm.py wait-for-comment run/evidence
+              - step:
+                  name: Check out the dev environment branch
+                  identifier: CloneResources
+                  type: GitClone
+                  spec:
+                    connectorRef: Valley_GitHub_At_Ul
+                    repoName: valley-azure-function-resources
+                    cloneDirectory: resources-src
+                    build:
+                      type: branch
+                      spec:
+                        branch: dev
+              - step:
+                  name: Check out the RITM feature branch
+                  identifier: CloneFeature
+                  type: GitClone
+                  spec:
+                    connectorRef: Valley_GitHub_At_Ul
+                    repoName: valley-azure-function-resources
+                    cloneDirectory: feature-src
+                    build:
+                      type: branch
+                      spec:
+                        branch: <+execution.steps.ReceiveCommentRequest.output.outputVariables.FeatureBranch>
+              - step:
+                  name: Check out the pinned Terraform module
+                  identifier: CloneModule
+                  type: GitClone
+                  spec:
+                    connectorRef: AHEAD_Function_Module_GitHub_App
+                    cloneDirectory: module-src
+                    build:
+                      type: commitSha
+                      spec:
+                        commitSha: c6776ea49fd1e246e0a1b6d0a6d100ef2b9b03f5
+              - step:
+                  name: Prepare Terraform from the published feature commit
+                  identifier: PrepareConfig
+                  type: Run
+                  timeout: 5m
+                  spec:
+                    shell: Bash
+                    command: |-
+                      set -euo pipefail
+                      umask 077
+                      mkdir -p run/config
+                      python3 -m venv run/venv
+                      run/venv/bin/pip -q install -r harness-src/requirements.txt
+                      bash harness-src/scripts/setup-terraform.sh
+                      ticket="$(jq -er '.number' run/evidence/snow-ticket.json)"
+                      filename="$ticket.tf"
+                      feature="idp/dev/$ticket"
+                      commit="$(jq -er '.feature_commit' run/evidence/snow-feature.json)"
+                      [ "$(git -C feature-src rev-parse HEAD)" = "$commit" ]
+                      [ "$(git -C module-src rev-parse HEAD)" = "$(jq -er '.moduleRevision' run/evidence/manifest.json)" ]
+                      destination="$(bash harness-src/scripts/prepare-publication.sh feature-src run/config run/evidence path "$ticket")"
+                      base="$(git -C feature-src rev-parse "$commit^")"
+                      [ "$(git -C feature-src diff --name-only "$base" "$commit")" = "$destination" ]
+                      git -C feature-src show "$commit:$destination" > "run/config/$filename"
+                      cp feature-src/terraform/{backend,providers}.tf run/config/
+                      cp feature-src/terraform/ahead/outputs.tf run/config/outputs.tf
+                      git -C resources-src fetch --no-tags ../feature-src "HEAD:refs/heads/$feature"
+                      git -C resources-src merge-base --is-ancestor "$base" HEAD
+                      if git -C resources-src merge-base --is-ancestor "$commit" HEAD; then
+                        printf '%s\n' 'This feature commit is already published to dev.' >&2
+                        exit 1
+                      fi
+                      git -C resources-src -c user.name='ValleyBankInfra Harness' \
+                        -c user.email='valleybankinfra-harness@users.noreply.github.com' merge --no-ff --no-commit "$commit"
+                      git -C resources-src diff --cached --quiet -- . ":(exclude)$destination"
+              - step:
+                  name: Generate and display a fresh Terraform plan
+                  identifier: Plan
+                  type: Run
+                  timeout: 10m
+                  spec:
+                    shell: Bash
+                    command: |-
+                      set -euo pipefail
+                      umask 077
+                      source harness-src/scripts/terraform-env.sh
+                      run/venv/bin/python harness-src/scripts/lifecycle.py network "$PWD/run/config" "$PWD/run/evidence"
+                      manifest=run/evidence/manifest.json
+                      terraform -chdir=run/config init -reconfigure -input=false \
+                        -backend-config="resource_group_name=$(jq -er '.state.resource_group' "$manifest")" \
+                        -backend-config="storage_account_name=$(jq -er '.state.account' "$manifest")" \
+                        -backend-config="container_name=$(jq -er '.state.container' "$manifest")" \
+                        -backend-config="key=$(jq -er '.state.key' "$manifest")"
+                      terraform -chdir=run/config plan -input=false -lock-timeout=5m -out=create.tfplan -no-color
+                      terraform -chdir=run/config show -no-color create.tfplan > run/evidence/plan.txt
+                      run/venv/bin/python harness-src/scripts/lifecycle.py plan "$PWD/run/config" "$PWD/run/evidence"
+                      export Changes="$(jq -er '.changes | length' run/evidence/plan-summary.json)"
+                    outputVariables:
+                      - name: Changes
+              - step:
+                  name: Apply the fresh plan
+                  identifier: Apply
+                  type: Run
+                  timeout: 35m
+                  spec:
+                    shell: Bash
+                    envVariables:
+                      SN_CLIENT_ID: <+secrets.getValue("Harness-ServiceNow_Client_ID")>
+                      SN_CLIENT_SECRET: <+secrets.getValue("Harness-ServiceNow_Client_Secret")>
+                      SN_REFRESH_TOKEN: <+secrets.getValue("Harness-ServiceNow_Token_URL")>
+                    command: |-
+                      set -euo pipefail
+                      umask 077
+                      source harness-src/scripts/terraform-env.sh
+                      python3 harness-src/scripts/servicenow-ritm.py verify-comment run/evidence
+                      jq -e '.applyable and (.changes | length > 0)' run/evidence/plan-summary.json > /dev/null
+                      digest="$(jq -er '.sha256' run/evidence/plan-summary.json)"
+                      printf '%s  %s\n' "$digest" run/config/create.tfplan | sha256sum -c -
+                      terraform -chdir=run/config apply -input=false -lock-timeout=5m -no-color create.tfplan > run/apply.log 2>&1 || {
+                        grep -A8 -E '^Error:|^[[:space:]]+Status:' run/apply.log || true
+                        exit 1
+                      }
+                      grep -E 'Creation complete|Apply complete' run/apply.log
+              - step:
+                  name: Verify the Azure Function App
+                  identifier: Verify
+                  type: Run
+                  spec:
+                    shell: Bash
+                    command: |-
+                      set -euo pipefail
+                      source harness-src/scripts/terraform-env.sh
+                      run/venv/bin/python harness-src/scripts/lifecycle.py verify "$PWD/run/config" "$PWD/run/evidence"
+                      export FunctionUrl="$(jq -er '"https://" + .functionHostname' run/evidence/provision-result.json)"
+                      target="$(jq -er '.environment' run/evidence/request.json)"
+                      ticket="$(jq -er '.number' run/evidence/snow-ticket.json)"
+                      destination="$(bash harness-src/scripts/prepare-publication.sh resources-src run/config run/evidence path "$ticket")"
+                      export ResourceDirectory="https://github.com/at-ul/valley-azure-function-resources/tree/$target/${destination%/*}"
+                      export ResourceFileUrl="https://github.com/at-ul/valley-azure-function-resources/blob/$target/$destination"
+                    outputVariables:
+                      - name: FunctionUrl
+                      - name: ResourceDirectory
+                      - name: ResourceFileUrl
+              - step:
+                  name: Publish the merge to the selected environment branch
+                  identifier: PublishMerge
+                  type: DirectPush
+                  spec:
+                    connectorType: Github
+                    connectorRef: Valley_GitHub_At_Ul
+                    organization: at-ul
+                    repository: valley-azure-function-resources
+                    codeDirectory: resources-src
+                    branch: dev
+              - step:
+                  name: Post the failure on the RITM
+                  identifier: UpdateRitmFailure
+                  type: Run
+                  timeout: 3m
+                  when:
+                    stageStatus: Failure
+                    condition: <+execution.steps.ReceiveCommentRequest.status> == "SUCCEEDED"
+                  spec:
+                    shell: Bash
+                    envVariables:
+                      SN_CLIENT_ID: <+secrets.getValue("Harness-ServiceNow_Client_ID")>
+                      SN_CLIENT_SECRET: <+secrets.getValue("Harness-ServiceNow_Client_Secret")>
+                      SN_REFRESH_TOKEN: <+secrets.getValue("Harness-ServiceNow_Token_URL")>
+                      PIPELINE_EXECUTION_ID: <+pipeline.executionId>
+                    command: |-
+                      python3 harness-src/scripts/servicenow-ritm.py failure run/evidence
+    - stage:
+        name: Post the Azure result to ServiceNow
+        identifier: PostResultToServiceNow
+        type: Approval
+        spec:
+          execution:
+            steps:
+              - step:
+                  name: Post the successful apply on the RITM
+                  identifier: PostApplyResult
+                  type: ServiceNowUpdate
+                  timeout: 5m
+                  spec:
+                    connectorRef: ValleyGolenPath
+                    ticketType: sc_req_item
+                    ticketNumber: <+pipeline.stages.Function.spec.execution.steps.CreateRitm.output.outputVariables.RitmNumber>
+                    fields:
+                      - name: comments
+                        value: |-
+                          Terraform apply and Azure verification succeeded.
+                          Function App: <+pipeline.stages.ApplyFunction.spec.execution.steps.Verify.output.outputVariables.FunctionUrl>
+                          GitHub: <+pipeline.stages.ApplyFunction.spec.execution.steps.Verify.output.outputVariables.ResourceFileUrl>
+                          Harness execution: https://app.harness.io/ng/account/0Z0vv0uwRoax_oZ62jBFfg/all/orgs/Valley_Bank/projects/ValleyBankInfra/pipelines/Provision_Azure_Function_ServiceNow/executions/<+pipeline.executionId>/pipeline
