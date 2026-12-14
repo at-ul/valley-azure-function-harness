@@ -1,0 +1,25 @@
+trigger:
+  name: ServiceNow Azure Function approved
+  identifier: ServiceNowAzureFunctionApproved
+  description: Start the dev Azure Function apply pipeline on ServiceNow RITM approval.
+  enabled: true
+  orgIdentifier: Valley_Bank
+  projectIdentifier: ValleyBankInfra
+  pipelineIdentifier: Apply_Azure_Function_ServiceNow
+  source:
+    type: Webhook
+    spec:
+      type: Custom
+      spec:
+        headerConditions: []
+        payloadConditions:
+          - key: event
+            operator: Equals
+            value: valley.azure_function.approved
+  inputYaml: |
+    pipeline:
+      identifier: Apply_Azure_Function_ServiceNow
+      variables:
+        - name: approval_id
+          type: String
+          value: <+trigger.payload.approval_id>

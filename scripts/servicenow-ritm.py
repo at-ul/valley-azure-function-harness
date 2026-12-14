@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Order the Harness Request item and gate the saved plan on its exact approval."""
+"""Order the Harness Request item and verify approval when ServiceNow triggers apply."""
 
 import argparse
 import json
@@ -16,16 +16,21 @@ INSTANCE = "https://ahead3.service-now.com"
 CATALOG_ITEM = "f210e7153b099b10b2b3801f23e45a2b"
 ITEM_TABLE = "/api/now/table/sc_req_item"
 APPROVAL_TABLE = "/api/now/table/sysapproval_approver"
-APPROVAL_SECONDS = 4 * 60 * 60
+ATTACHMENTS = "/api/now/attachment"
+HANDOFF_FILE = "valley-azure-function-dev.json"
+TICKET_PREFIX = "ValleyBankInfra Azure Function dev"
 COMMENT_SIZE = 3500
 SYS_ID = r"[0-9a-f]{32}"
 EMAIL = r"[A-Za-z0-9_.+-]+@[A-Za-z0-9.-]+"
 RITM = r"RITM[0-9]+"
+COMMIT = r"[0-9a-f]{40}"
 GITHUB = "https://github.com/at-ul/valley-azure-function-resources"
 HARNESS = (
     "https://app.harness.io/ng/account/0Z0vv0uwRoax_oZ62jBFfg/all/orgs/Valley_Bank/"
-    "projects/ValleyBankInfra/pipelines/Provision_Azure_Function_ServiceNow/executions"
+    "projects/ValleyBankInfra/pipelines"
 )
+PLAN_PIPELINE = "Provision_Azure_Function_ServiceNow"
+APPLY_PIPELINE = "Apply_Azure_Function_ServiceNow"
 
 
 class NoRedirects(HTTPRedirectHandler):
@@ -84,6 +89,21 @@ class ServiceNow:
 
     def comment(self, ticket, message):
         self.call("PATCH", f"{ITEM_TABLE}/{ticket['sys_id']}", {"comments": message})
+
+    def upload_handoff(self, ticket, payload):
+        query = urlencode({
+            "table_name": "sc_req_item", "table_sys_id": ticket["sys_id"], "file_name": HANDOFF_FILE,
+        })
+        return self.send("POST", f"{ATTACHMENTS}/file?{query}", json.dumps(payload).encode(), {
+            "Authorization": f"Bearer {self.auth()}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        })["result"]
+
+    def download_handoff(self, attachment):
+        return self.send("GET", f"{ATTACHMENTS}/{attachment}/file", headers={
+            "Authorization": f"Bearer {self.auth()}", "Accept": "*/*",
+        })
 
 
 def checked(value, pattern, label):
@@ -151,7 +171,7 @@ def create(snow, evidence):
             "sysparm_variables": {
                 "request_description": (
                     f"Provision Azure Function {app} in Development.\n"
-                    f"Harness requester: {requester}\nHarness execution: {HARNESS}/{execution}/pipeline"
+                    f"Harness requester: {requester}\nHarness execution: {run_url(PLAN_PIPELINE, execution)}"
                 ),
             },
         })
@@ -195,35 +215,49 @@ def plan_comments(plan):
     return sections
 
 
+def run_url(pipeline, execution):
+    return f"{HARNESS}/{pipeline}/executions/{execution}/pipeline"
+
+
 def request_approval(snow, evidence):
     ticket = load(evidence / "snow-ticket.json")
     approval_file = evidence / "snow-approval.json"
     plan = load(evidence / "plan-summary.json")
-    digest = checked(plan.get("sha256"), r"[a-f0-9]{64}", "saved plan digest")
     if not plan["applyable"] or not plan["changes"]:
         raise ValueError("Terraform did not produce an applyable plan.")
     if approval_file.exists():
-        if load(approval_file)["digest"] != digest:
-            raise ValueError("The plan changed after the ServiceNow approval was requested.")
         return
     branch = f"idp/dev/{ticket['number']}"
+    feature_commit = checked(os.environ.get("FEATURE_COMMIT"), COMMIT, "feature commit")
     lines = plan_comments((evidence / "plan.txt").read_text(encoding="utf-8"))
     if not lines:
         raise ValueError("The plain-text Terraform plan is empty.")
+    # Avoid repeating writes after an ambiguous response on a step retry.
+    with (evidence / "snow-approval-started").open("x", encoding="utf-8") as stream:
+        stream.write(feature_commit)
+    handoff = {
+        "ticket": ticket, "feature_commit": feature_commit,
+        "request": load(evidence / "request.json"), "manifest": load(evidence / "manifest.json"),
+    }
+    attachment = snow.upload_handoff(ticket, handoff)
+    attachment_id = checked(attachment.get("sys_id"), SYS_ID, "ServiceNow attachment ID")
+    if snow.download_handoff(attachment_id) != handoff:
+        raise ValueError("ServiceNow did not retain the request metadata.")
+    marker = f"{TICKET_PREFIX} [{ticket['number']}]"
+    snow.call("PATCH", f"{ITEM_TABLE}/{ticket['sys_id']}", {"short_description": marker})
+    if snow.call("GET", f"{ITEM_TABLE}/{ticket['sys_id']}", sysparm_fields="short_description").get("short_description") != marker:
+        raise ValueError("ServiceNow did not retain the RITM title needed by the approval event.")
     for index, section in enumerate(lines, 1):
         snow.comment(ticket, (
             f"Terraform plan {index}/{len(lines)} for {ticket['number']}\n"
             f"Branch: {GITHUB}/tree/{branch}\n"
-            f"Saved plan SHA-256: {digest}\n\n{section}"
+            f"Feature commit: {feature_commit}\n\n{section}"
         ))
-    # Keep an execution-local marker to make an ambiguous write fail closed on step retry.
-    with (evidence / "snow-approval-started").open("x", encoding="utf-8") as stream:
-        stream.write(digest)
     result = snow.call("POST", APPROVAL_TABLE, {
         "sysapproval": ticket["sys_id"], "approver": ticket["approver"], "state": "requested",
     })
     approval_id = checked(result.get("sys_id"), SYS_ID, "ServiceNow approval ID")
-    write(approval_file, {"id": approval_id, "digest": digest})
+    write(approval_file, {"id": approval_id})
     if approval_state(snow, ticket, load(approval_file)) != "requested":
         raise ValueError("ServiceNow did not create an approval in Requested state.")
     print(f"Posted the Terraform plan on {ticket['number']} and requested approval in ServiceNow.")
@@ -238,27 +272,47 @@ def approval_state(snow, ticket, approval):
     return record.get("state")
 
 
-def wait_for_approval(snow, evidence):
-    ticket = load(evidence / "snow-ticket.json")
-    approval = load(evidence / "snow-approval.json")
-    deadline = time.monotonic() + APPROVAL_SECONDS
-    print(f"Waiting for ServiceNow approval on {ticket['number']}.", flush=True)
-    while time.monotonic() < deadline:
-        state = approval_state(snow, ticket, approval)
-        if state == "approved":
-            print(f"ServiceNow approved {ticket['number']}.")
-            return
-        if state != "requested":
-            raise ValueError(f"ServiceNow approval for {ticket['number']} ended without approval.")
-        time.sleep(30)
-    raise ValueError(f"ServiceNow approval for {ticket['number']} timed out.")
+def receive_approval(snow, evidence):
+    approval_id = checked(os.environ.get("APPROVAL_ID"), SYS_ID, "ServiceNow approval ID")
+    approval = snow.call(
+        "GET", f"{APPROVAL_TABLE}/{approval_id}", sysparm_fields="sysapproval,approver,state,sys_created_by",
+    )
+    approver = lookup_approver(snow)
+    if approval.get("state") != "approved" or reference(approval, "approver") != approver:
+        raise ValueError("The designated ServiceNow approver has not approved this request.")
+    sys_id = checked(reference(approval, "sysapproval"), SYS_ID, "RITM ID")
+    item = snow.call(
+        "GET", f"{ITEM_TABLE}/{sys_id}", sysparm_fields="number,cat_item,short_description,sys_created_by",
+    )
+    number = checked(item.get("number"), RITM, "RITM number")
+    creator = approval.get("sys_created_by")
+    if (not creator or creator != item.get("sys_created_by") or reference(item, "cat_item") != CATALOG_ITEM
+            or item.get("short_description") != f"{TICKET_PREFIX} [{number}]"):
+        raise ValueError("The approval does not belong to the ValleyBankInfra Azure Function workflow.")
+    attachment = exact_record(snow.call(
+        "GET", ATTACHMENTS, sysparm_query=f"table_name=sc_req_item^table_sys_id={sys_id}^file_name={HANDOFF_FILE}",
+        sysparm_limit=2,
+    ), "request metadata attachment")
+    if attachment.get("sys_created_by") != creator or attachment.get("sys_updated_by") != creator:
+        raise ValueError("The request metadata was not created and maintained by the integration.")
+    handoff = snow.download_handoff(checked(attachment.get("sys_id"), SYS_ID, "metadata attachment ID"))
+    ticket = handoff["ticket"]
+    request = handoff["request"]
+    if (ticket["number"], ticket["sys_id"], ticket["approver"]) != (number, sys_id, approver):
+        raise ValueError("The request metadata does not match the ServiceNow approval.")
+    if (request["environment"], request["requestId"], request["terraformFile"]) != ("dev", number, f"{number}.tf"):
+        raise ValueError("The request metadata does not identify the expected dev Terraform file.")
+    feature_commit = checked(handoff["feature_commit"], COMMIT, "feature commit")
+    write(evidence / "request.json", request)
+    write(evidence / "manifest.json", handoff["manifest"])
+    write(evidence / "snow-approval.json", {"id": approval_id, "feature_commit": feature_commit})
+    write(evidence / "snow-ticket.json", ticket)
+    print(f"Received ServiceNow approval for {number}.")
 
 
 def verify_approval(snow, evidence):
     ticket = load(evidence / "snow-ticket.json")
     approval = load(evidence / "snow-approval.json")
-    if approval["digest"] != load(evidence / "plan-summary.json")["sha256"]:
-        raise ValueError("The saved plan does not match the plan submitted to ServiceNow.")
     if approval_state(snow, ticket, approval) != "approved":
         raise ValueError(f"ServiceNow approval is no longer approved for {ticket['number']}.")
 
@@ -276,17 +330,20 @@ def notify(snow, evidence, outcome):
         message = "Terraform apply and Azure verification succeeded, but the pipeline failed after verification."
     else:
         message = "The pipeline ended before successful apply and verification. Check the Harness execution for status."
-    snow.comment(ticket, f"{message}\nHarness execution: {HARNESS}/{ticket['execution']}/pipeline")
+    execution = checked(os.environ.get("PIPELINE_EXECUTION_ID"), r"[A-Za-z0-9_-]{1,64}", "Harness execution ID")
+    pipeline = APPLY_PIPELINE if os.environ.get("APPROVAL_ID") else PLAN_PIPELINE
+    snow.comment(ticket, f"{message}\nHarness execution: {run_url(pipeline, execution)}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("create", "request-approval", "wait", "verify", "success", "failure"))
+    parser.add_argument("action", choices=("create", "request-approval", "receive-approval", "verify", "success", "failure"))
     parser.add_argument("evidence", type=Path)
     args = parser.parse_args()
     args.evidence.mkdir(parents=True, exist_ok=True)
     actions = {
-        "create": create, "request-approval": request_approval, "wait": wait_for_approval, "verify": verify_approval,
+        "create": create, "request-approval": request_approval, "receive-approval": receive_approval,
+        "verify": verify_approval,
     }
     try:
         snow = ServiceNow()
