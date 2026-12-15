@@ -1,0 +1,22 @@
+{
+  "_terraform_root": "tfc-dev",
+  "request_id": "",
+  "application": "",
+  "department": "",
+  "owner": "",
+  "workload_type": "unspecified",
+  "source_application": "",
+  "apm_number": "",
+  "resource_group": "",
+  "location": "",
+  "os_type": "",
+  "plan_sku": "",
+  "host_storage_id": "",
+  "insights_id": "",
+  "workspace_id": "",
+  "outbound_subnet_id": "",
+  "inbound_subnet_id": "",
+  "private_dns_zone_id": "",
+  "blob_access": "none",
+  "cosmos_access": "none"
+}

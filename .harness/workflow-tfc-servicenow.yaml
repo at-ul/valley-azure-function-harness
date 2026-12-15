@@ -1,0 +1,230 @@
+apiVersion: harness.io/v1
+kind: Workflow
+type: infrastructure
+identifier: Valley_Azure_Function_TFC_ServiceNow
+name: Create an Azure Function App with Terraform Cloud and ServiceNow approval
+owner: user:account/atul.tiwari@ahead.com
+orgIdentifier: Valley_Bank
+projectIdentifier: ValleyBankInfra
+spec:
+  output:
+    links:
+    - title: Harness execution and ServiceNow request logs
+      url: ${{ steps.provision.output.PipelineUrl }}
+  parameters:
+  - title: Function App
+    type: object
+    required:
+    - application
+    - environment
+    - subscription_id
+    - resource_group
+    - dept
+    - source_application
+    - owner
+    - os_type
+    properties:
+      environment:
+        title: Environment
+        description: This pilot uses the Development Azure scope and the dev Git branch.
+        type: string
+        enum:
+        - dev
+        enumNames:
+        - Development
+        default: dev
+      source_application:
+        title: Existing Azure application
+        description: The selected application determines the existing Azure resources available below.
+        type: string
+        ui:field: SelectFieldFromApi
+        ui:options:
+          path: 'proxy/valley-azure-inventory/api/valley-inventory/live-applications?environment={{ parameters.environment }}'
+          arraySelector: items
+          valueSelector: value
+          labelSelector: label
+          allowArbitraryValues: false
+      subscription_id:
+        title: Azure subscription
+        description: Select the approved subscription for this Function App.
+        type: string
+        ui:field: SelectFieldFromApi
+        ui:options:
+          path: 'proxy/valley-azure-inventory/api/valley-inventory/live-subscriptions?environment={{ parameters.environment }}&app={{ parameters.source_application }}'
+          arraySelector: items
+          valueSelector: value
+          labelSelector: label
+          allowArbitraryValues: false
+      resource_group:
+        title: Resource group
+        description: Select the existing resource group for this Function App.
+        type: string
+        ui:field: SelectFieldFromApi
+        ui:options:
+          path: 'proxy/valley-azure-inventory/api/valley-inventory/live-resource-groups?environment={{ parameters.environment }}&app={{ parameters.source_application }}&subscription={{ parameters.subscription_id }}'
+          arraySelector: items
+          valueSelector: value
+          labelSelector: label
+          allowArbitraryValues: false
+      application:
+        title: New Function App name
+        description: 3–20 lowercase letters, digits or hyphens. The workflow adds
+          the environment and the ServiceNow RITM number.
+        type: string
+        pattern: ^[a-z][a-z0-9-]{1,18}[a-z0-9]$
+      dept:
+        title: Department code
+        type: string
+        pattern: ^[a-z][a-z0-9-]{1,22}[a-z0-9]$
+      owner:
+        title: Function App owner
+        description: Use the team identifier or owner email to tag the Function App.
+        type: string
+        pattern: ^[a-zA-Z][a-zA-Z0-9_@.:-]{2,80}$
+      os_type:
+        title: Operating system
+        description: Both operating systems run .NET 10 isolated on Azure Functions 4.
+        type: string
+        enum:
+        - Linux
+        - Windows
+        default: Linux
+  - title: Hosting, networking, and monitoring
+    type: object
+    required:
+    - service_plan
+    - network_profile
+    - host_storage
+    - monitoring_profile
+    - workload_type
+    properties:
+      service_plan:
+        title: App Service plan
+        description: Select a Dedicated App Service SKU. All currently approved options create a new plan.
+        type: string
+        enum:
+        - 'new:B1'
+        - 'new:S1'
+        - 'new:P1v3'
+        enumNames:
+        - New Basic B1
+        - New Standard S1
+        - New Premium v3 P1v3
+      network_profile:
+        title: Network profile
+        type: string
+        description: Private endpoint for ingress and a delegated App Service subnet for egress.
+        ui:field: SelectFieldFromApi
+        ui:options:
+          path: 'proxy/valley-azure-inventory/api/valley-inventory/live-network-profiles?environment={{ parameters.environment }}&app={{ parameters.source_application }}&subscription={{ parameters.subscription_id }}&group={{ parameters.resource_group }}'
+          arraySelector: items
+          valueSelector: value
+          labelSelector: label
+          allowArbitraryValues: false
+      host_storage:
+        title: Functions host storage account
+        description: The Function App uses managed identity to connect to this existing account.
+        type: string
+        ui:field: SelectFieldFromApi
+        ui:options:
+          path: 'proxy/valley-azure-inventory/api/valley-inventory/live-host-storage?environment={{ parameters.environment }}&app={{ parameters.source_application }}&subscription={{ parameters.subscription_id }}&group={{ parameters.resource_group }}'
+          arraySelector: items
+          valueSelector: value
+          labelSelector: label
+          allowArbitraryValues: false
+      monitoring_profile:
+        title: Monitoring profile
+        description: Select the existing Application Insights instance and Log Analytics workspace.
+        type: string
+        ui:field: SelectFieldFromApi
+        ui:options:
+          path: 'proxy/valley-azure-inventory/api/valley-inventory/live-monitoring-profiles?environment={{ parameters.environment }}&app={{ parameters.source_application }}&subscription={{ parameters.subscription_id }}&group={{ parameters.resource_group }}'
+          arraySelector: items
+          valueSelector: value
+          labelSelector: label
+          allowArbitraryValues: false
+      workload_type:
+        title: Primary trigger in your application code
+        type: string
+        enum:
+        - http
+        - timer
+        - event
+        enumNames:
+        - HTTP
+        - Timer
+        - Event or queue
+        description: Records the intended workload for operators. Your deployment
+          defines the actual trigger and bindings.
+  - title: Access to existing Azure resources
+    type: object
+    required:
+    - blob_access
+    - cosmos_access
+    properties:
+      blob_access:
+        title: Blob Storage container
+        description: Optional application data access via the Function App managed
+          identity.
+        type: string
+        default: none
+        ui:field: SelectFieldFromApi
+        ui:options:
+          path: 'proxy/valley-azure-inventory/api/valley-inventory/live-blob-access?environment={{ parameters.environment }}&app={{ parameters.source_application }}&subscription={{ parameters.subscription_id }}&group={{ parameters.resource_group }}'
+          arraySelector: items
+          valueSelector: value
+          labelSelector: label
+          allowArbitraryValues: false
+      cosmos_access:
+        title: Cosmos DB for NoSQL container
+        description: Optional application data access via the Function App managed
+          identity.
+        type: string
+        default: none
+        ui:field: SelectFieldFromApi
+        ui:options:
+          path: 'proxy/valley-azure-inventory/api/valley-inventory/live-cosmos-access?environment={{ parameters.environment }}&app={{ parameters.source_application }}&subscription={{ parameters.subscription_id }}&group={{ parameters.resource_group }}'
+          arraySelector: items
+          valueSelector: value
+          labelSelector: label
+          allowArbitraryValues: false
+  - title: Run the workflow
+    type: object
+    properties:
+      token:
+        title: Harness authentication
+        type: string
+        ui:widget: password
+        ui:field: HarnessAuthToken
+  steps:
+  - id: provision
+    name: Request approval and provision the Azure Function App through Terraform Cloud
+    action: trigger:harness-custom-pipeline
+    input:
+      url: https://app.harness.io/ng/account/0Z0vv0uwRoax_oZ62jBFfg/module/idp-admin/orgs/Valley_Bank/projects/ValleyBankInfra/pipelines/Provision_Azure_Function_TFC_ServiceNow/pipeline-studio/?storeType=INLINE
+      apikey: ${{ parameters.token }}
+      showOutputVariables: true
+      inputset:
+        environment: ${{ parameters.environment }}
+        subscription_id: ${{ parameters.subscription_id }}
+        resource_group: ${{ parameters.resource_group }}
+        application: ${{ parameters.application }}
+        dept: ${{ parameters.dept }}
+        source_application: ${{ parameters.source_application }}
+        owner: ${{ parameters.owner }}
+        os_type: ${{ parameters.os_type }}
+        service_plan: ${{ parameters.service_plan }}
+        network_profile: ${{ parameters.network_profile }}
+        host_storage: ${{ parameters.host_storage }}
+        monitoring_profile: ${{ parameters.monitoring_profile }}
+        workload_type: ${{ parameters.workload_type }}
+        blob_access: ${{ parameters.blob_access }}
+        cosmos_access: ${{ parameters.cosmos_access }}
+metadata:
+  description: Open a ServiceNow request and review the Terraform Cloud plan on the RITM.
+    Once ServiceNow approves the request, Terraform Cloud plans again, applies the
+    dev Function App configuration, and Harness posts the result to the ticket.
+  tags:
+  - azure
+  - terraform
+  - infrastructure
