@@ -19,7 +19,6 @@ pipeline:
               spec:
                 connectorRef: ValleyGolenPath
                 ticketType: sc_request
-                useServiceNowTemplate: false
                 createType: Normal
                 fields:
                 - name: short_description
