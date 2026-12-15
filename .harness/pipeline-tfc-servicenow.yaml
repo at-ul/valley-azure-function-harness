@@ -58,6 +58,56 @@ pipeline:
         execution:
           steps:
           - step:
+              name: Verify the ServiceNow catalog item is accessible
+              identifier: CheckCatalogAccess
+              type: Http
+              timeout: 1m
+              spec:
+                url: https://ahead3.service-now.com/api/sn_sc/servicecatalog/items/f210e7153b099b10b2b3801f23e45a2b
+                method: GET
+                headers:
+                - key: Authorization
+                  value: Bearer <+secrets.getValue("ServiceNow_Access_Token")>
+                - key: Content-Type
+                  value: application/json
+                - key: Accept
+                  value: application/json
+                inputVariables: []
+                assertion: <+httpResponseCode> == 200
+                outputVariables: []
+          - step:
+              name: Verify auto-apply is off and the dev workspace is selected
+              identifier: VerifyWorkspace
+              type: Http
+              timeout: 1m
+              spec:
+                url: https://app.terraform.io/api/v2/workspaces/ws-QGv7486XWB52gpvY
+                method: GET
+                headers:
+                - key: Authorization
+                  value: Bearer <+secrets.getValue("ValleyTfcWorkspaceToken")>
+                - key: Content-Type
+                  value: application/vnd.api+json
+                inputVariables: []
+                assertion: <+httpResponseCode> == 200 && <+json.object(httpResponseBody).data.attributes['auto-apply']> == false && "<+json.object(httpResponseBody).data.attributes['working-directory']>" == "terraform/tfc-dev" && "<+json.object(httpResponseBody).data.attributes['vcs-repo'].branch>" == "dev"
+                outputVariables: []
+          - step:
+              name: Verify GitHub access to the resource repository
+              identifier: CheckResourceRepoAccess
+              type: Http
+              timeout: 1m
+              spec:
+                url: https://api.github.com/repos/at-ul/valley-azure-function-resources
+                method: GET
+                headers:
+                - key: Authorization
+                  value: Bearer <+secrets.getValue("ValleyTfcGitHubToken")>
+                - key: Accept
+                  value: application/vnd.github+json
+                inputVariables: []
+                assertion: <+httpResponseCode> == 200 && "<+json.object(httpResponseBody).full_name>" == "at-ul/valley-azure-function-resources"
+                outputVariables: []
+          - step:
               name: Order the ServiceNow catalog item
               identifier: OrderItem
               type: Http
@@ -72,6 +122,7 @@ pipeline:
                   value: application/json
                 - key: Accept
                   value: application/json
+                inputVariables: []
                 assertion: <+httpResponseCode> == 200 && <+json.object(httpResponseBody).result.request_id.matches("[a-f0-9]{32}")>
                 outputVariables:
                 - name: RequestId
@@ -93,6 +144,7 @@ pipeline:
                   value: application/json
                 - key: Accept
                   value: application/json
+                inputVariables: []
                 assertion: <+httpResponseCode> == 200 && <+json.object(httpResponseBody).result.size()> == 1 && <+json.object(httpResponseBody).result[0].number.matches("RITM[0-9]{7,12}")> && <+json.object(httpResponseBody).result[0].sys_id.matches("[a-f0-9]{32}")>
                 outputVariables:
                 - name: Number
@@ -132,6 +184,7 @@ pipeline:
                 headers:
                 - key: Ocp-Apim-Subscription-Key
                   value: <+secrets.getValue("account.ValleyAzureInventoryAPIMKey")>
+                inputVariables: []
                 assertion: <+httpResponseCode> == 200 && "<+json.object(httpResponseBody).app>" == "<+pipeline.variables.source_application>" && "<+json.object(httpResponseBody).environment>" == "dev" && "<+json.object(httpResponseBody).subscriptionId>" == "<+pipeline.variables.subscription_id>" && "<+json.object(httpResponseBody).resourceGroup>" == "<+pipeline.variables.resource_group>" && <+json.object(httpResponseBody).apmnum.matches("APM[0-9]{5,12}")> && <+pipeline.variables.application.matches("[a-z][a-z0-9-]{1,18}[a-z0-9]")> && <+pipeline.variables.dept.matches("[a-z][a-z0-9-]{1,22}[a-z0-9]")> && <+pipeline.variables.owner.matches("[a-zA-Z][a-zA-Z0-9_@.:-]{2,80}")> && <+pipeline.variables.service_plan.matches("new:(B1|S1|P1v3)")> && <+pipeline.variables.workload_type.matches("http|timer|event|unspecified")>
                 outputVariables:
                 - name: Apm
@@ -151,6 +204,7 @@ pipeline:
                 headers:
                 - key: Ocp-Apim-Subscription-Key
                   value: <+secrets.getValue("account.ValleyAzureInventoryAPIMKey")>
+                inputVariables: []
                 assertion: <+httpResponseCode> == 200 && <+json.object(httpResponseBody).items.size()> == 1 && "<+json.object(httpResponseBody).items[0].value>" == "<+pipeline.variables.network_profile>"
                 outputVariables:
                 - name: Value
@@ -173,6 +227,7 @@ pipeline:
                 headers:
                 - key: Ocp-Apim-Subscription-Key
                   value: <+secrets.getValue("account.ValleyAzureInventoryAPIMKey")>
+                inputVariables: []
                 assertion: <+httpResponseCode> == 200 && <+json.object(httpResponseBody).items.size()> == 1 && "<+json.object(httpResponseBody).items[0].value>" == "<+pipeline.variables.host_storage>"
                 outputVariables:
                 - name: Value
@@ -189,6 +244,7 @@ pipeline:
                 headers:
                 - key: Ocp-Apim-Subscription-Key
                   value: <+secrets.getValue("account.ValleyAzureInventoryAPIMKey")>
+                inputVariables: []
                 assertion: <+httpResponseCode> == 200 && <+json.object(httpResponseBody).items.size()> == 1 && "<+json.object(httpResponseBody).items[0].value>" == "<+pipeline.variables.monitoring_profile>"
                 outputVariables:
                 - name: Value
@@ -208,6 +264,7 @@ pipeline:
                 headers:
                 - key: Ocp-Apim-Subscription-Key
                   value: <+secrets.getValue("account.ValleyAzureInventoryAPIMKey")>
+                inputVariables: []
                 assertion: <+httpResponseCode> == 200 && ("<+pipeline.variables.blob_access>" == "none" || (<+pipeline.variables.blob_access.matches("/subscriptions/[A-Za-z0-9_./-]+:(read|write)")> && <+httpResponseBody.replaceAll("\\s", "").contains('"value":"' + pipeline.variables.blob_access + '"')>))
                 outputVariables: []
           - step:
@@ -221,6 +278,7 @@ pipeline:
                 headers:
                 - key: Ocp-Apim-Subscription-Key
                   value: <+secrets.getValue("account.ValleyAzureInventoryAPIMKey")>
+                inputVariables: []
                 assertion: <+httpResponseCode> == 200 && ("<+pipeline.variables.cosmos_access>" == "none" || (<+pipeline.variables.cosmos_access.matches("/subscriptions/[A-Za-z0-9_./-]+:(read|write)")> && <+httpResponseBody.replaceAll("\\s", "").contains('"value":"' + pipeline.variables.cosmos_access + '"')>))
                 outputVariables: []
   - stage:
@@ -243,6 +301,7 @@ pipeline:
                   value: Bearer <+secrets.getValue("ValleyTfcGitHubToken")>
                 - key: Accept
                   value: application/vnd.github+json
+                inputVariables: []
                 assertion: <+httpResponseCode> == 200 && <+json.object(httpResponseBody).object.sha.matches("[a-f0-9]{40}")>
                 outputVariables:
                 - name: Sha
@@ -261,6 +320,7 @@ pipeline:
                   value: Bearer <+secrets.getValue("ValleyTfcGitHubToken")>
                 - key: Accept
                   value: application/vnd.github+json
+                inputVariables: []
                 assertion: <+httpResponseCode> == 201
                 outputVariables: []
                 requestBody: '{"ref":"refs/heads/idp/dev/<+pipeline.stages.OpenRequest.spec.execution.steps.GetRitm.output.outputVariables.Number>","sha":"<+pipeline.stages.CreateFeature.spec.execution.steps.DevHead.output.outputVariables.Sha>"}'
@@ -282,7 +342,7 @@ pipeline:
         execution:
           steps:
           - step:
-              name: Check out the Jinja template
+              name: Check out the reviewed Jinja template
               identifier: CloneTemplate
               type: GitClone
               timeout: 5m
@@ -291,9 +351,9 @@ pipeline:
                 repoName: valley-azure-function-harness
                 cloneDirectory: harness-src
                 build:
-                  type: branch
+                  type: commitSha
                   spec:
-                    branch: main
+                    commitSha: f2ee4ab182be26494a82a6c3fc372fd0bda1cac3
           - step:
               name: Check out the RITM feature branch
               identifier: CloneFeature
@@ -372,6 +432,7 @@ pipeline:
                   value: Bearer <+secrets.getValue("ValleyTfcGitHubToken")>
                 - key: Accept
                   value: application/vnd.github+json
+                inputVariables: []
                 assertion: <+httpResponseCode> == 201 && <+json.object(httpResponseBody).head.sha.matches("[a-f0-9]{40}")>
                 outputVariables:
                 - name: Number
@@ -397,6 +458,7 @@ pipeline:
                   value: Bearer <+secrets.getValue("ValleyTfcGitHubToken")>
                 - key: Accept
                   value: application/vnd.github+json
+                inputVariables: []
                 assertion: <+httpResponseCode> == 200 && <+json.object(httpResponseBody).changed_files> == 1 && "<+json.object(httpResponseBody).head.sha>" == "<+pipeline.stages.SpeculativePlan.spec.execution.steps.OpenPullRequest.output.outputVariables.Sha>" && "<+json.object(httpResponseBody).base.ref>" == "dev"
                 outputVariables: []
           - step:
@@ -412,6 +474,7 @@ pipeline:
                   value: Bearer <+secrets.getValue("ValleyTfcGitHubToken")>
                 - key: Accept
                   value: application/vnd.github+json
+                inputVariables: []
                 assertion: <+httpResponseCode> == 200 && "<+json.select("[0].status", httpResponseBody)>" == "added" && "<+json.select("[0].filename", httpResponseBody)>" == "terraform/tfc-dev/<+pipeline.stages.OpenRequest.spec.execution.steps.GetRitm.output.outputVariables.Number>.tf"
                 outputVariables: []
           - step:
@@ -427,6 +490,7 @@ pipeline:
                   value: Bearer <+secrets.getValue("ValleyTfcWorkspaceToken")>
                 - key: Content-Type
                   value: application/vnd.api+json
+                inputVariables: []
                 assertion: <+httpResponseCode> == 200 && <+json.object(httpResponseBody).data.size()> == 1 && "<+json.object(httpResponseBody).data[0].attributes.status>" == "planned_and_finished"
                 outputVariables:
                 - name: Run
@@ -461,6 +525,7 @@ pipeline:
                   value: Bearer <+secrets.getValue("ValleyTfcWorkspaceToken")>
                 - key: Content-Type
                   value: application/vnd.api+json
+                inputVariables: []
                 assertion: <+httpResponseCode> == 200 && "<+json.object(httpResponseBody).data.attributes.status>" == "finished" && <+json.object(httpResponseBody).data.attributes['resource-additions']> > 0 && <+json.object(httpResponseBody).data.attributes['resource-changes']> == 0 && <+json.object(httpResponseBody).data.attributes['resource-destructions']> == 0 && <+json.object(httpResponseBody).data.attributes['resource-imports']> == 0 && <+json.object(httpResponseBody).data.attributes['action-invocations']> == 0
                 outputVariables:
                 - name: Adds
@@ -513,6 +578,7 @@ pipeline:
                   value: application/json
                 - key: Accept
                   value: application/json
+                inputVariables: []
                 assertion: <+httpResponseCode> == 200 && <+json.object(httpResponseBody).result.size()> == 1 && <+json.object(httpResponseBody).result[0].sys_id.matches("[a-f0-9]{32}")>
                 outputVariables:
                 - name: SysId
@@ -533,6 +599,7 @@ pipeline:
                   value: application/json
                 - key: Accept
                   value: application/json
+                inputVariables: []
                 assertion: <+httpResponseCode> == 201 && <+json.object(httpResponseBody).result.sys_id.matches("[a-f0-9]{32}")>
                 outputVariables:
                 - name: SysId
@@ -593,6 +660,7 @@ pipeline:
                   value: Bearer <+secrets.getValue("ValleyTfcWorkspaceToken")>
                 - key: Content-Type
                   value: application/vnd.api+json
+                inputVariables: []
                 assertion: <+httpResponseCode> == 200 && <+json.object(httpResponseBody).data.attributes['auto-apply']> == false && "<+json.object(httpResponseBody).data.attributes['working-directory']>" == "terraform/tfc-dev" && "<+json.object(httpResponseBody).data.attributes['vcs-repo'].branch>" == "dev"
                 outputVariables: []
           - step:
@@ -610,6 +678,7 @@ pipeline:
                   value: application/json
                 - key: Accept
                   value: application/json
+                inputVariables: []
                 assertion: <+httpResponseCode> == 200 && "<+json.object(httpResponseBody).result.state>" == "approved" && "<+json.object(httpResponseBody).result.sysapproval.value>" == "<+pipeline.stages.OpenRequest.spec.execution.steps.GetRitm.output.outputVariables.SysId>" && "<+json.object(httpResponseBody).result.approver.value>" == "<+pipeline.stages.Approval.spec.execution.steps.FindApprover.output.outputVariables.SysId>"
                 outputVariables: []
           - step:
@@ -625,6 +694,7 @@ pipeline:
                   value: Bearer <+secrets.getValue("ValleyTfcGitHubToken")>
                 - key: Accept
                   value: application/vnd.github+json
+                inputVariables: []
                 assertion: <+httpResponseCode> == 200 && <+json.object(httpResponseBody).merged> == true && <+json.object(httpResponseBody).sha.matches("[a-f0-9]{40}")>
                 outputVariables:
                 - name: Sha
@@ -644,6 +714,7 @@ pipeline:
                   value: Bearer <+secrets.getValue("ValleyTfcWorkspaceToken")>
                 - key: Content-Type
                   value: application/vnd.api+json
+                inputVariables: []
                 assertion: <+httpResponseCode> == 200 && <+json.object(httpResponseBody).data.size()> == 1 && <+json.object(httpResponseBody).data[0].attributes.actions['is-confirmable']> == true
                 outputVariables:
                 - name: Run
@@ -678,6 +749,7 @@ pipeline:
                   value: Bearer <+secrets.getValue("ValleyTfcWorkspaceToken")>
                 - key: Content-Type
                   value: application/vnd.api+json
+                inputVariables: []
                 assertion: <+httpResponseCode> == 200 && "<+json.object(httpResponseBody).data.attributes.status>" == "finished" && <+json.object(httpResponseBody).data.attributes['resource-additions']> == <+pipeline.stages.SpeculativePlan.spec.execution.steps.PlanCounts.output.outputVariables.Adds> && <+json.object(httpResponseBody).data.attributes['resource-changes']> == 0 && <+json.object(httpResponseBody).data.attributes['resource-destructions']> == 0 && <+json.object(httpResponseBody).data.attributes['resource-imports']> == 0 && <+json.object(httpResponseBody).data.attributes['action-invocations']> == 0
                 outputVariables:
                 - name: Adds
@@ -698,6 +770,7 @@ pipeline:
                   value: application/json
                 - key: Accept
                   value: application/json
+                inputVariables: []
                 assertion: <+httpResponseCode> == 200 && "<+json.object(httpResponseBody).result.state>" == "approved" && "<+json.object(httpResponseBody).result.sysapproval.value>" == "<+pipeline.stages.OpenRequest.spec.execution.steps.GetRitm.output.outputVariables.SysId>" && "<+json.object(httpResponseBody).result.approver.value>" == "<+pipeline.stages.Approval.spec.execution.steps.FindApprover.output.outputVariables.SysId>"
                 outputVariables: []
           - step:
@@ -713,6 +786,7 @@ pipeline:
                   value: Bearer <+secrets.getValue("ValleyTfcWorkspaceToken")>
                 - key: Content-Type
                   value: application/vnd.api+json
+                inputVariables: []
                 assertion: <+httpResponseCode> == 202
                 outputVariables: []
                 requestBody: '{"comment":"Approved on ServiceNow <+pipeline.stages.OpenRequest.spec.execution.steps.GetRitm.output.outputVariables.Number>."}'
@@ -729,6 +803,7 @@ pipeline:
                   value: Bearer <+secrets.getValue("ValleyTfcWorkspaceToken")>
                 - key: Content-Type
                   value: application/vnd.api+json
+                inputVariables: []
                 assertion: <+httpResponseCode> == 200 && <+json.object(httpResponseBody).data.attributes.status.matches("applied|errored|canceled|force_canceled|discarded")>
                 outputVariables:
                 - name: Status
@@ -763,6 +838,7 @@ pipeline:
                   value: Bearer <+secrets.getValue("ValleyTfcWorkspaceToken")>
                 - key: Content-Type
                   value: application/vnd.api+json
+                inputVariables: []
                 assertion: <+httpResponseCode> == 200 && "<+json.object(httpResponseBody).data.attributes.status>" == "finished"
                 outputVariables:
                 - name: Created
@@ -832,5 +908,6 @@ pipeline:
                   value: Bearer <+secrets.getValue("ValleyTfcWorkspaceToken")>
                 - key: Content-Type
                   value: application/vnd.api+json
+                inputVariables: []
                 assertion: <+httpResponseCode> == 200 && "<+json.object(httpResponseBody).data.attributes.status>" == "applied"
                 outputVariables: []
