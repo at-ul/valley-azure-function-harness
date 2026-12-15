@@ -83,7 +83,7 @@ pipeline:
                 method: GET
                 headers:
                 - key: Authorization
-                  value: Bearer <+secrets.getValue("ServiceNow_Access_Token")>
+                  value: Bearer <+secrets.getValue("Test_SNOW_Token")>
                 - key: Content-Type
                   value: application/json
                 - key: Accept
