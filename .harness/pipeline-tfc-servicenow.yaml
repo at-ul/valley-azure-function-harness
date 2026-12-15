@@ -128,7 +128,7 @@ pipeline:
                 - name: RequestId
                   type: String
                   value: <+json.object(httpResponseBody).result.request_id>
-                requestBody: '{"sysparm_quantity":"1","sysparm_variables":{"request_description":"Create a Development Azure Function through Harness execution <+pipeline.executionId>."}}'
+                requestBody: '{"sysparm_quantity":"1","variables":{"request_description":"Create a Development Azure Function through Harness execution <+pipeline.executionId>."}}'
           - step:
               name: Get the RITM number
               identifier: GetRitm
