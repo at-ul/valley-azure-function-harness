@@ -58,6 +58,22 @@ pipeline:
         execution:
           steps:
           - step:
+              name: Verify GitHub access to the resource repository
+              identifier: CheckResourceRepoAccess
+              type: Http
+              timeout: 1m
+              spec:
+                url: https://api.github.com/repos/at-ul/valley-azure-function-resources
+                method: GET
+                headers:
+                - key: Authorization
+                  value: Bearer <+secrets.getValue("ValleyTfcGitHubToken")>
+                - key: Accept
+                  value: application/vnd.github+json
+                inputVariables: []
+                assertion: <+httpResponseCode> == 200 && "<+json.object(httpResponseBody).full_name>" == "at-ul/valley-azure-function-resources"
+                outputVariables: []
+          - step:
               name: Verify the ServiceNow catalog item is accessible
               identifier: CheckCatalogAccess
               type: Http
@@ -90,22 +106,6 @@ pipeline:
                   value: application/vnd.api+json
                 inputVariables: []
                 assertion: <+httpResponseCode> == 200 && <+json.object(httpResponseBody).data.attributes['auto-apply']> == false && "<+json.object(httpResponseBody).data.attributes['working-directory']>" == "terraform/tfc-dev" && "<+json.object(httpResponseBody).data.attributes['vcs-repo'].branch>" == "dev"
-                outputVariables: []
-          - step:
-              name: Verify GitHub access to the resource repository
-              identifier: CheckResourceRepoAccess
-              type: Http
-              timeout: 1m
-              spec:
-                url: https://api.github.com/repos/at-ul/valley-azure-function-resources
-                method: GET
-                headers:
-                - key: Authorization
-                  value: Bearer <+secrets.getValue("ValleyTfcGitHubToken")>
-                - key: Accept
-                  value: application/vnd.github+json
-                inputVariables: []
-                assertion: <+httpResponseCode> == 200 && "<+json.object(httpResponseBody).full_name>" == "at-ul/valley-azure-function-resources"
                 outputVariables: []
           - step:
               name: Order the ServiceNow catalog item
