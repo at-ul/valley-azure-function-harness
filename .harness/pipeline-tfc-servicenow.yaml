@@ -74,24 +74,6 @@ pipeline:
                 assertion: <+httpResponseCode> == 200 && "<+json.object(httpResponseBody).full_name>" == "at-ul/valley-azure-function-resources"
                 outputVariables: []
           - step:
-              name: Verify the ServiceNow catalog item is accessible
-              identifier: CheckCatalogAccess
-              type: Http
-              timeout: 1m
-              spec:
-                url: https://ahead3.service-now.com/api/sn_sc/servicecatalog/items/f210e7153b099b10b2b3801f23e45a2b
-                method: GET
-                headers:
-                - key: Authorization
-                  value: Bearer <+secrets.getValue("ServiceNow_Access_Token")>
-                - key: Content-Type
-                  value: application/json
-                - key: Accept
-                  value: application/json
-                inputVariables: []
-                assertion: <+httpResponseCode> == 200
-                outputVariables: []
-          - step:
               name: Verify auto-apply is off and the dev workspace is selected
               identifier: VerifyWorkspace
               type: Http
@@ -108,64 +90,42 @@ pipeline:
                 assertion: <+httpResponseCode> == 200 && <+json.object(httpResponseBody).data.attributes['auto-apply']> == false && "<+json.object(httpResponseBody).data.attributes['working-directory']>" == "terraform/tfc-dev" && "<+json.object(httpResponseBody).data.attributes['vcs-repo'].branch>" == "dev"
                 outputVariables: []
           - step:
-              name: Order the ServiceNow catalog item
-              identifier: OrderItem
-              type: Http
-              timeout: 1m
+              name: Create the ServiceNow request
+              identifier: CreateRequest
+              type: ServiceNowCreate
+              timeout: 5m
               spec:
-                url: https://ahead3.service-now.com/api/sn_sc/servicecatalog/items/f210e7153b099b10b2b3801f23e45a2b/order_now
-                method: POST
-                headers:
-                - key: Authorization
-                  value: Bearer <+secrets.getValue("ServiceNow_Access_Token")>
-                - key: Content-Type
-                  value: application/json
-                - key: Accept
-                  value: application/json
-                inputVariables: []
-                assertion: <+httpResponseCode> == 200 && <+json.object(httpResponseBody).result.request_id.matches("[a-f0-9]{32}")>
-                outputVariables:
-                - name: RequestId
-                  type: String
-                  value: <+json.object(httpResponseBody).result.request_id>
-                requestBody: '{"sysparm_quantity":"1","variables":{"request_description":"Create a Development Azure Function through Harness execution <+pipeline.executionId>."}}'
+                connectorRef: ValleyGolenPath
+                ticketType: sc_request
+                createType: Normal
+                fields:
+                - name: short_description
+                  value: Azure Function request for <+pipeline.variables.application>
+                - name: description
+                  value: Create a development Azure Function through Harness execution <+pipeline.executionId>.
           - step:
-              name: Get the RITM number
-              identifier: GetRitm
-              type: Http
-              timeout: 1m
+              name: Create the requested item on the ServiceNow request
+              identifier: CreateRitm
+              type: ServiceNowCreate
+              timeout: 5m
+              when:
+                stageStatus: Success
+                condition: <+pipeline.stages.OpenRequest.spec.execution.steps.CreateRequest.ticket.fields.sys_id.matches("[a-f0-9]{32}")>
               spec:
-                url: https://ahead3.service-now.com/api/now/table/sc_req_item?sysparm_query=request%3D<+pipeline.stages.OpenRequest.spec.execution.steps.OrderItem.output.outputVariables.RequestId>%5Ecat_item%3Df210e7153b099b10b2b3801f23e45a2b&sysparm_fields=number,sys_id&sysparm_limit=2
-                method: GET
-                headers:
-                - key: Authorization
-                  value: Bearer <+secrets.getValue("ServiceNow_Access_Token")>
-                - key: Content-Type
-                  value: application/json
-                - key: Accept
-                  value: application/json
-                inputVariables: []
-                assertion: <+httpResponseCode> == 200 && <+json.object(httpResponseBody).result.size()> == 1 && <+json.object(httpResponseBody).result[0].number.matches("RITM[0-9]{7,12}")> && <+json.object(httpResponseBody).result[0].sys_id.matches("[a-f0-9]{32}")>
-                outputVariables:
-                - name: Number
-                  type: String
-                  value: <+json.object(httpResponseBody).result[0].number>
-                - name: SysId
-                  type: String
-                  value: <+json.object(httpResponseBody).result[0].sys_id>
-              failureStrategies:
-              - onFailure:
-                  errors:
-                  - AllErrors
-                  action:
-                    type: Retry
-                    spec:
-                      retryCount: 10
-                      retryIntervals:
-                      - 2m
-                      onRetryFailure:
-                        action:
-                          type: Abort
+                connectorRef: ValleyGolenPath
+                ticketType: sc_req_item
+                createType: Normal
+                fields:
+                - name: request
+                  value: <+pipeline.stages.OpenRequest.spec.execution.steps.CreateRequest.ticket.fields.sys_id>
+                - name: cat_item
+                  value: f210e7153b099b10b2b3801f23e45a2b
+                - name: quantity
+                  value: "1"
+                - name: short_description
+                  value: Azure Function <+pipeline.variables.application> in Development
+                - name: description
+                  value: Harness execution <+pipeline.executionId> requested this Function App.
   - stage:
       name: Validate the live Azure selections
       identifier: Discover
@@ -302,7 +262,7 @@ pipeline:
                 - key: Accept
                   value: application/vnd.github+json
                 inputVariables: []
-                assertion: <+httpResponseCode> == 200 && <+json.object(httpResponseBody).object.sha.matches("[a-f0-9]{40}")>
+                assertion: <+httpResponseCode> == 200 && <+json.object(httpResponseBody).object.sha.matches("[a-f0-9]{40}")> && <+pipeline.stages.OpenRequest.spec.execution.steps.CreateRitm.ticket.ticketNumber.matches("RITM[0-9]{7,12}")> && <+pipeline.stages.OpenRequest.spec.execution.steps.CreateRitm.ticket.fields.sys_id.matches("[a-f0-9]{32}")>
                 outputVariables:
                 - name: Sha
                   type: String
@@ -323,7 +283,7 @@ pipeline:
                 inputVariables: []
                 assertion: <+httpResponseCode> == 201
                 outputVariables: []
-                requestBody: '{"ref":"refs/heads/idp/dev/<+pipeline.stages.OpenRequest.spec.execution.steps.GetRitm.output.outputVariables.Number>","sha":"<+pipeline.stages.CreateFeature.spec.execution.steps.DevHead.output.outputVariables.Sha>"}'
+                requestBody: '{"ref":"refs/heads/idp/dev/<+pipeline.stages.OpenRequest.spec.execution.steps.CreateRitm.ticket.ticketNumber>","sha":"<+pipeline.stages.CreateFeature.spec.execution.steps.DevHead.output.outputVariables.Sha>"}'
   - stage:
       name: Render the Terraform request and push the feature branch
       identifier: Generate
@@ -366,7 +326,7 @@ pipeline:
                 build:
                   type: branch
                   spec:
-                    branch: idp/dev/<+pipeline.stages.OpenRequest.spec.execution.steps.GetRitm.output.outputVariables.Number>
+                    branch: idp/dev/<+pipeline.stages.OpenRequest.spec.execution.steps.CreateRitm.ticket.ticketNumber>
           - step:
               name: Render the RITM Terraform file
               identifier: Render
@@ -377,7 +337,7 @@ pipeline:
                 pathForTemplate: harness-src/templates/tfc-function
                 outputDirectory: resources-src/terraform
                 cookieCutterVariables:
-                  request_id: <+pipeline.stages.OpenRequest.spec.execution.steps.GetRitm.output.outputVariables.Number>
+                  request_id: <+pipeline.stages.OpenRequest.spec.execution.steps.CreateRitm.ticket.ticketNumber>
                   application: <+pipeline.variables.application>
                   department: <+pipeline.variables.dept>
                   apm_number: <+pipeline.stages.Discover.spec.execution.steps.App.output.outputVariables.Apm>
@@ -409,7 +369,7 @@ pipeline:
                 organization: at-ul
                 repository: valley-azure-function-resources
                 codeDirectory: resources-src
-                branch: idp/dev/<+pipeline.stages.OpenRequest.spec.execution.steps.GetRitm.output.outputVariables.Number>
+                branch: idp/dev/<+pipeline.stages.OpenRequest.spec.execution.steps.CreateRitm.ticket.ticketNumber>
       delegateSelectors:
       - valley-idp-runner
   - stage:
@@ -444,7 +404,7 @@ pipeline:
                 - name: Url
                   type: String
                   value: <+json.object(httpResponseBody).html_url>
-                requestBody: '{"title":"<+pipeline.stages.OpenRequest.spec.execution.steps.GetRitm.output.outputVariables.Number> Azure Function request","head":"idp/dev/<+pipeline.stages.OpenRequest.spec.execution.steps.GetRitm.output.outputVariables.Number>","base":"dev","body":"ServiceNow request https://ahead3.service-now.com/sc_req_item.do?sys_id=<+pipeline.stages.OpenRequest.spec.execution.steps.GetRitm.output.outputVariables.SysId>"}'
+                requestBody: '{"title":"<+pipeline.stages.OpenRequest.spec.execution.steps.CreateRitm.ticket.ticketNumber> Azure Function request","head":"idp/dev/<+pipeline.stages.OpenRequest.spec.execution.steps.CreateRitm.ticket.ticketNumber>","base":"dev","body":"ServiceNow request https://ahead3.service-now.com/sc_req_item.do?sys_id=<+pipeline.stages.OpenRequest.spec.execution.steps.CreateRitm.ticket.fields.sys_id>"}'
           - step:
               name: Verify the requested change against dev
               identifier: VerifyPullRequest
@@ -475,7 +435,7 @@ pipeline:
                 - key: Accept
                   value: application/vnd.github+json
                 inputVariables: []
-                assertion: <+httpResponseCode> == 200 && "<+json.select("[0].status", httpResponseBody)>" == "added" && "<+json.select("[0].filename", httpResponseBody)>" == "terraform/tfc-dev/<+pipeline.stages.OpenRequest.spec.execution.steps.GetRitm.output.outputVariables.Number>.tf"
+                assertion: <+httpResponseCode> == 200 && "<+json.select("[0].status", httpResponseBody)>" == "added" && "<+json.select("[0].filename", httpResponseBody)>" == "terraform/tfc-dev/<+pipeline.stages.OpenRequest.spec.execution.steps.CreateRitm.ticket.ticketNumber>.tf"
                 outputVariables: []
           - step:
               name: Wait for the exact speculative Terraform Cloud run
@@ -539,13 +499,13 @@ pipeline:
               spec:
                 connectorRef: ValleyGolenPath
                 ticketType: sc_req_item
-                ticketNumber: <+pipeline.stages.OpenRequest.spec.execution.steps.GetRitm.output.outputVariables.Number>
+                ticketNumber: <+pipeline.stages.OpenRequest.spec.execution.steps.CreateRitm.ticket.ticketNumber>
                 useServiceNowTemplate: false
                 fields:
                 - name: comments
-                  value: 'Terraform Cloud speculative plan for <+pipeline.stages.OpenRequest.spec.execution.steps.GetRitm.output.outputVariables.Number>
+                  value: 'Terraform Cloud speculative plan for <+pipeline.stages.OpenRequest.spec.execution.steps.CreateRitm.ticket.ticketNumber>
 
-                    Function App: vb-<+pipeline.variables.application>-dev-<+pipeline.stages.OpenRequest.spec.execution.steps.GetRitm.output.outputVariables.Number.toLowerCase()>
+                    Function App: vb-<+pipeline.variables.application>-dev-<+pipeline.stages.OpenRequest.spec.execution.steps.CreateRitm.ticket.ticketNumber.toLowerCase()>
 
                     Create: <+pipeline.stages.SpeculativePlan.spec.execution.steps.PlanCounts.output.outputVariables.Adds>
 
@@ -605,7 +565,7 @@ pipeline:
                 - name: SysId
                   type: String
                   value: <+json.object(httpResponseBody).result.sys_id>
-                requestBody: '{"sysapproval":"<+pipeline.stages.OpenRequest.spec.execution.steps.GetRitm.output.outputVariables.SysId>","approver":"<+pipeline.stages.Approval.spec.execution.steps.FindApprover.output.outputVariables.SysId>","state":"requested"}'
+                requestBody: '{"sysapproval":"<+pipeline.stages.OpenRequest.spec.execution.steps.CreateRitm.ticket.fields.sys_id>","approver":"<+pipeline.stages.Approval.spec.execution.steps.FindApprover.output.outputVariables.SysId>","state":"requested"}'
           - step:
               name: Poll the RITM approval field
               identifier: PollServiceNow
@@ -614,7 +574,7 @@ pipeline:
               spec:
                 connectorRef: ValleyGolenPath
                 ticketType: sc_req_item
-                ticketNumber: <+pipeline.stages.OpenRequest.spec.execution.steps.GetRitm.output.outputVariables.Number>
+                ticketNumber: <+pipeline.stages.OpenRequest.spec.execution.steps.CreateRitm.ticket.ticketNumber>
                 retryInterval: 1m
                 approvalCriteria:
                   type: KeyValues
@@ -679,7 +639,7 @@ pipeline:
                 - key: Accept
                   value: application/json
                 inputVariables: []
-                assertion: <+httpResponseCode> == 200 && "<+json.object(httpResponseBody).result.state>" == "approved" && "<+json.object(httpResponseBody).result.sysapproval.value>" == "<+pipeline.stages.OpenRequest.spec.execution.steps.GetRitm.output.outputVariables.SysId>" && "<+json.object(httpResponseBody).result.approver.value>" == "<+pipeline.stages.Approval.spec.execution.steps.FindApprover.output.outputVariables.SysId>"
+                assertion: <+httpResponseCode> == 200 && "<+json.object(httpResponseBody).result.state>" == "approved" && "<+json.object(httpResponseBody).result.sysapproval.value>" == "<+pipeline.stages.OpenRequest.spec.execution.steps.CreateRitm.ticket.fields.sys_id>" && "<+json.object(httpResponseBody).result.approver.value>" == "<+pipeline.stages.Approval.spec.execution.steps.FindApprover.output.outputVariables.SysId>"
                 outputVariables: []
           - step:
               name: Merge only the reviewed feature commit into dev
@@ -771,7 +731,7 @@ pipeline:
                 - key: Accept
                   value: application/json
                 inputVariables: []
-                assertion: <+httpResponseCode> == 200 && "<+json.object(httpResponseBody).result.state>" == "approved" && "<+json.object(httpResponseBody).result.sysapproval.value>" == "<+pipeline.stages.OpenRequest.spec.execution.steps.GetRitm.output.outputVariables.SysId>" && "<+json.object(httpResponseBody).result.approver.value>" == "<+pipeline.stages.Approval.spec.execution.steps.FindApprover.output.outputVariables.SysId>"
+                assertion: <+httpResponseCode> == 200 && "<+json.object(httpResponseBody).result.state>" == "approved" && "<+json.object(httpResponseBody).result.sysapproval.value>" == "<+pipeline.stages.OpenRequest.spec.execution.steps.CreateRitm.ticket.fields.sys_id>" && "<+json.object(httpResponseBody).result.approver.value>" == "<+pipeline.stages.Approval.spec.execution.steps.FindApprover.output.outputVariables.SysId>"
                 outputVariables: []
           - step:
               name: Apply the verified Terraform Cloud run
@@ -789,7 +749,7 @@ pipeline:
                 inputVariables: []
                 assertion: <+httpResponseCode> == 202
                 outputVariables: []
-                requestBody: '{"comment":"Approved on ServiceNow <+pipeline.stages.OpenRequest.spec.execution.steps.GetRitm.output.outputVariables.Number>."}'
+                requestBody: '{"comment":"Approved on ServiceNow <+pipeline.stages.OpenRequest.spec.execution.steps.CreateRitm.ticket.ticketNumber>."}'
           - step:
               name: Wait for Terraform Cloud apply to reach a final state
               identifier: WaitForApply
@@ -861,13 +821,13 @@ pipeline:
               spec:
                 connectorRef: ValleyGolenPath
                 ticketType: sc_req_item
-                ticketNumber: <+pipeline.stages.OpenRequest.spec.execution.steps.GetRitm.output.outputVariables.Number>
+                ticketNumber: <+pipeline.stages.OpenRequest.spec.execution.steps.CreateRitm.ticket.ticketNumber>
                 useServiceNowTemplate: false
                 fields:
                 - name: comments
-                  value: 'Terraform Cloud applied <+pipeline.stages.OpenRequest.spec.execution.steps.GetRitm.output.outputVariables.Number>.
+                  value: 'Terraform Cloud applied <+pipeline.stages.OpenRequest.spec.execution.steps.CreateRitm.ticket.ticketNumber>.
 
-                    Function App: vb-<+pipeline.variables.application>-dev-<+pipeline.stages.OpenRequest.spec.execution.steps.GetRitm.output.outputVariables.Number.toLowerCase()>
+                    Function App: vb-<+pipeline.variables.application>-dev-<+pipeline.stages.OpenRequest.spec.execution.steps.CreateRitm.ticket.ticketNumber.toLowerCase()>
 
                     Created: <+pipeline.stages.Apply.spec.execution.steps.ApplyCounts.output.outputVariables.Created>
 
@@ -887,11 +847,11 @@ pipeline:
               spec:
                 connectorRef: ValleyGolenPath
                 ticketType: sc_req_item
-                ticketNumber: <+pipeline.stages.OpenRequest.spec.execution.steps.GetRitm.output.outputVariables.Number>
+                ticketNumber: <+pipeline.stages.OpenRequest.spec.execution.steps.CreateRitm.ticket.ticketNumber>
                 useServiceNowTemplate: false
                 fields:
                 - name: comments
-                  value: 'Terraform Cloud ended with status <+pipeline.stages.Apply.spec.execution.steps.WaitForApply.output.outputVariables.Status> for <+pipeline.stages.OpenRequest.spec.execution.steps.GetRitm.output.outputVariables.Number>. Review the run and any partial changes: https://app.terraform.io/app/Ahead/workspaces/valley-functions-dev/runs/<+pipeline.stages.Apply.spec.execution.steps.FindRun.output.outputVariables.Run>'
+                  value: 'Terraform Cloud ended with status <+pipeline.stages.Apply.spec.execution.steps.WaitForApply.output.outputVariables.Status> for <+pipeline.stages.OpenRequest.spec.execution.steps.CreateRitm.ticket.ticketNumber>. Review the run and any partial changes: https://app.terraform.io/app/Ahead/workspaces/valley-functions-dev/runs/<+pipeline.stages.Apply.spec.execution.steps.FindRun.output.outputVariables.Run>'
               when:
                 stageStatus: Success
                 condition: '"<+pipeline.stages.Apply.spec.execution.steps.WaitForApply.output.outputVariables.Status>" != "applied"'
