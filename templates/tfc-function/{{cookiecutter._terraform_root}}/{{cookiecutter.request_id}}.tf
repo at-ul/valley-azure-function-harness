@@ -3,7 +3,7 @@
 {%- endmacro -%}
 {%- set request = cookiecutter.request_id | lower -%}
 {%- set request_label = request | replace('-', '_') -%}
-{%- set request_suffix = request.replace('-', '')[:12] -%}
+{%- set request_suffix = request.replace('-', '').replace('_', '')[:12] -%}
 {%- set app = "vb-" ~ cookiecutter.application ~ "-dev-" ~ request_suffix -%}
 data "azurerm_application_insights" "app_{{ request_label }}" {
   name                = {{ hcl(cookiecutter.insights_id.split('/')[-1]) }}
@@ -49,7 +49,7 @@ module "app_{{ request_label }}" {
     dept               = {{ hcl(cookiecutter.department) }}
     environment        = "dev"
     managed-by         = "harness-idp"
-    owner              = {{ hcl(cookiecutter.owner) }}
+    owner              = {{ hcl(cookiecutter.owner | trim) }}
     request-id         = {{ hcl(cookiecutter.request_id) }}
     source-application = {{ hcl(cookiecutter.source_application) }}
     workload-type      = {{ hcl(cookiecutter.workload_type) }}

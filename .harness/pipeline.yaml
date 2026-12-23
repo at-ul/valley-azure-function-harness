@@ -24,44 +24,6 @@ pipeline:
     - {name: cosmos_access, type: String, value: '<+input>.default(none)'}
   stages:
     - stage:
-        name: Create request feature branch
-        identifier: PrepareFeature
-        type: Custom
-        spec:
-          execution:
-            steps:
-              - step:
-                  name: Read dev branch head
-                  identifier: DevHead
-                  type: Http
-                  timeout: 1m
-                  spec:
-                    url: https://api.github.com/repos/at-ul/valley-azure-function-resources/git/ref/heads/dev
-                    method: GET
-                    headers:
-                      - {key: Authorization, value: 'Bearer <+secrets.getValue("ValleyTfcGitHubToken")>'}
-                      - {key: Accept, value: application/vnd.github+json}
-                    inputVariables: []
-                    assertion: '<+httpResponseCode> == 200 && <+json.object(httpResponseBody).object.sha.matches("[a-f0-9]{40}")>'
-                    outputVariables:
-                      - {name: Sha, type: String, value: '<+json.object(httpResponseBody).object.sha>'}
-              - step:
-                  name: Create the request branch
-                  identifier: CreateBranch
-                  type: Http
-                  timeout: 1m
-                  spec:
-                    url: https://api.github.com/repos/at-ul/valley-azure-function-resources/git/refs
-                    method: POST
-                    headers:
-                      - {key: Authorization, value: 'Bearer <+secrets.getValue("ValleyTfcGitHubToken")>'}
-                      - {key: Accept, value: application/vnd.github+json}
-                    inputVariables: []
-                    assertion: '<+httpResponseCode> == 201'
-                    outputVariables: []
-                    requestBody: '{"ref":"refs/heads/idp/dev/<+pipeline.variables.request_id>","sha":"<+pipeline.stages.PrepareFeature.spec.execution.steps.DevHead.output.outputVariables.Sha>"}'
-        timeout: 10m
-    - stage:
         name: Revalidate the live Azure selections
         identifier: ValidateAzure
         type: Custom
@@ -126,6 +88,44 @@ pipeline:
                     outputVariables:
                       - {name: Workspace, type: String, value: '<+json.object(httpResponseBody).items[0].workspaceId>'}
         timeout: 5m
+    - stage:
+        name: Create request feature branch
+        identifier: PrepareFeature
+        type: Custom
+        spec:
+          execution:
+            steps:
+              - step:
+                  name: Read dev branch head
+                  identifier: DevHead
+                  type: Http
+                  timeout: 1m
+                  spec:
+                    url: https://api.github.com/repos/at-ul/valley-azure-function-resources/git/ref/heads/dev
+                    method: GET
+                    headers:
+                      - {key: Authorization, value: 'Bearer <+secrets.getValue("ValleyTfcGitHubToken")>'}
+                      - {key: Accept, value: application/vnd.github+json}
+                    inputVariables: []
+                    assertion: '<+httpResponseCode> == 200 && <+json.object(httpResponseBody).object.sha.matches("[a-f0-9]{40}")>'
+                    outputVariables:
+                      - {name: Sha, type: String, value: '<+json.object(httpResponseBody).object.sha>'}
+              - step:
+                  name: Create the request branch
+                  identifier: CreateBranch
+                  type: Http
+                  timeout: 1m
+                  spec:
+                    url: https://api.github.com/repos/at-ul/valley-azure-function-resources/git/refs
+                    method: POST
+                    headers:
+                      - {key: Authorization, value: 'Bearer <+secrets.getValue("ValleyTfcGitHubToken")>'}
+                      - {key: Accept, value: application/vnd.github+json}
+                    inputVariables: []
+                    assertion: '<+httpResponseCode> == 201'
+                    outputVariables: []
+                    requestBody: '{"ref":"refs/heads/idp/dev/<+pipeline.variables.request_id>","sha":"<+pipeline.stages.PrepareFeature.spec.execution.steps.DevHead.output.outputVariables.Sha>"}'
+        timeout: 10m
     - stage:
         name: Generate request Terraform
         identifier: Generate
