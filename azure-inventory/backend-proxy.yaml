@@ -1,0 +1,9 @@
+proxy:
+  endpoints:
+    /valley-azure-tag-inventory:
+      target: https://valley-idp-tag-picker-8ae72343.azurewebsites.net
+      pathRewrite:
+        /api/proxy/valley-azure-tag-inventory/?: /
+      credentials: require
+      headers:
+        x-functions-key: ${VALLEY_AZURE_FUNCTION_PICKER_KEY}

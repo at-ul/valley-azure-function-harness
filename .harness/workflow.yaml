@@ -1,8 +1,8 @@
 apiVersion: harness.io/v1
 kind: Workflow
 type: infrastructure
-identifier: Valley_Azure_Function
-name: Create an Azure Function App
+identifier: Valley_Azure_Function_TFC
+name: Create an Azure Function App with a Harness approval
 owner: user:account/atul.tiwari@ahead.com
 orgIdentifier: Valley_Bank
 projectIdentifier: ValleyBankInfra
@@ -26,17 +26,12 @@ spec:
     properties:
       environment:
         title: Environment
-        description: The resources repository uses this branch as the base and merge
-          target. Azure discovery is currently enabled for Development.
+        description: Development only. The app and its existing network resources are discovered live from Azure.
         type: string
         enum:
         - dev
-        - stage
-        - prod
         enumNames:
         - Development
-        - Staging
-        - Production
         default: dev
       source_application:
         title: Existing Azure application
@@ -44,7 +39,7 @@ spec:
         type: string
         ui:field: SelectFieldFromApi
         ui:options:
-          path: 'proxy/valley-azure-inventory/api/valley-inventory/live-applications?environment={{ parameters.environment }}'
+          path: 'proxy/valley-azure-tag-inventory/api/inventory/function-applications?environment={{ parameters.environment }}'
           arraySelector: items
           valueSelector: value
           labelSelector: label
@@ -55,7 +50,7 @@ spec:
         type: string
         ui:field: SelectFieldFromApi
         ui:options:
-          path: 'proxy/valley-azure-inventory/api/valley-inventory/live-subscriptions?environment={{ parameters.environment }}&app={{ parameters.source_application }}'
+          path: 'proxy/valley-azure-tag-inventory/api/inventory/subscriptions?app={{ parameters.source_application }}&environment={{ parameters.environment }}'
           arraySelector: items
           valueSelector: value
           labelSelector: label
@@ -66,7 +61,7 @@ spec:
         type: string
         ui:field: SelectFieldFromApi
         ui:options:
-          path: 'proxy/valley-azure-inventory/api/valley-inventory/live-resource-groups?environment={{ parameters.environment }}&app={{ parameters.source_application }}&subscription={{ parameters.subscription_id }}'
+          path: 'proxy/valley-azure-tag-inventory/api/inventory/resource-groups?app={{ parameters.source_application }}&environment={{ parameters.environment }}'
           arraySelector: items
           valueSelector: value
           labelSelector: label
@@ -98,6 +93,7 @@ spec:
     type: object
     required:
     - service_plan
+    - network_target
     - network_profile
     - host_storage
     - monitoring_profile
@@ -115,13 +111,24 @@ spec:
         - New Basic B1
         - New Standard S1
         - New Premium v3 P1v3
+      network_target:
+        title: Existing Function App network profile source
+        description: Pick an existing Function App from the selected application and environment; its approved private endpoint and integration subnet are reused.
+        type: string
+        ui:field: SelectFieldFromApi
+        ui:options:
+          path: 'proxy/valley-azure-tag-inventory/api/inventory/resources?app={{ parameters.source_application }}&environment={{ parameters.environment }}&type=Microsoft.Web/sites'
+          arraySelector: items
+          valueSelector: value
+          labelSelector: label
+          allowArbitraryValues: false
       network_profile:
         title: Network profile
         type: string
         description: Private endpoint for ingress and a delegated App Service subnet for egress.
         ui:field: SelectFieldFromApi
         ui:options:
-          path: 'proxy/valley-azure-inventory/api/valley-inventory/live-network-profiles?environment={{ parameters.environment }}&app={{ parameters.source_application }}&subscription={{ parameters.subscription_id }}&group={{ parameters.resource_group }}'
+          path: 'proxy/valley-azure-tag-inventory/api/inventory/function-network?app={{ parameters.source_application }}&environment={{ parameters.environment }}&resource={{ parameters.network_target }}'
           arraySelector: items
           valueSelector: value
           labelSelector: label
@@ -132,7 +139,7 @@ spec:
         type: string
         ui:field: SelectFieldFromApi
         ui:options:
-          path: 'proxy/valley-azure-inventory/api/valley-inventory/live-host-storage?environment={{ parameters.environment }}&app={{ parameters.source_application }}&subscription={{ parameters.subscription_id }}&group={{ parameters.resource_group }}'
+          path: 'proxy/valley-azure-tag-inventory/api/inventory/resources?app={{ parameters.source_application }}&environment={{ parameters.environment }}&type=Microsoft.Storage/storageAccounts'
           arraySelector: items
           valueSelector: value
           labelSelector: label
@@ -143,7 +150,7 @@ spec:
         type: string
         ui:field: SelectFieldFromApi
         ui:options:
-          path: 'proxy/valley-azure-inventory/api/valley-inventory/live-monitoring-profiles?environment={{ parameters.environment }}&app={{ parameters.source_application }}&subscription={{ parameters.subscription_id }}&group={{ parameters.resource_group }}'
+          path: 'proxy/valley-azure-tag-inventory/api/inventory/resources?app={{ parameters.source_application }}&environment={{ parameters.environment }}&type=Microsoft.Insights/components'
           arraySelector: items
           valueSelector: value
           labelSelector: label
@@ -175,7 +182,7 @@ spec:
         default: none
         ui:field: SelectFieldFromApi
         ui:options:
-          path: 'proxy/valley-azure-inventory/api/valley-inventory/live-blob-access?environment={{ parameters.environment }}&app={{ parameters.source_application }}&subscription={{ parameters.subscription_id }}&group={{ parameters.resource_group }}'
+          path: 'proxy/valley-azure-tag-inventory/api/inventory/access?app={{ parameters.source_application }}&environment={{ parameters.environment }}&type=Microsoft.Storage/storageAccounts/blobServices/containers'
           arraySelector: items
           valueSelector: value
           labelSelector: label
@@ -188,7 +195,7 @@ spec:
         default: none
         ui:field: SelectFieldFromApi
         ui:options:
-          path: 'proxy/valley-azure-inventory/api/valley-inventory/live-cosmos-access?environment={{ parameters.environment }}&app={{ parameters.source_application }}&subscription={{ parameters.subscription_id }}&group={{ parameters.resource_group }}'
+          path: 'proxy/valley-azure-tag-inventory/api/inventory/access?app={{ parameters.source_application }}&environment={{ parameters.environment }}&type=Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers'
           arraySelector: items
           valueSelector: value
           labelSelector: label
@@ -196,20 +203,8 @@ spec:
   - title: Run the workflow
     type: object
     required:
-    - mode
+    - token
     properties:
-      mode:
-        title: Action
-        type: string
-        enum:
-        - validate
-        - plan
-        - apply
-        enumNames:
-        - Validate generated configuration
-        - Show Terraform plan
-        - Provision and verify
-        default: validate
       token:
         title: Harness authentication
         type: string
@@ -220,7 +215,7 @@ spec:
     name: Run the Azure Function provisioning pipeline
     action: trigger:harness-custom-pipeline
     input:
-      url: https://app.harness.io/ng/account/0Z0vv0uwRoax_oZ62jBFfg/module/idp-admin/orgs/Valley_Bank/projects/ValleyBankInfra/pipelines/Provision_Azure_Function/pipeline-studio/?storeType=INLINE
+      url: https://app.harness.io/ng/account/0Z0vv0uwRoax_oZ62jBFfg/module/idp-admin/orgs/Valley_Bank/projects/ValleyBankInfra/pipelines/Provision_Azure_Function_TFC/pipeline-studio/?storeType=REMOTE&connectorRef=Valley_GitHub_At_Ul&repoName=valley-azure-function-harness&branch=feat%2Fharness-tfc-approval
       apikey: ${{ parameters.token }}
       showOutputVariables: true
       inputset:
@@ -234,17 +229,15 @@ spec:
         owner: ${{ parameters.owner }}
         os_type: ${{ parameters.os_type }}
         service_plan: ${{ parameters.service_plan }}
+        network_target: ${{ parameters.network_target }}
         network_profile: ${{ parameters.network_profile }}
         host_storage: ${{ parameters.host_storage }}
         monitoring_profile: ${{ parameters.monitoring_profile }}
         workload_type: ${{ parameters.workload_type }}
         blob_access: ${{ parameters.blob_access }}
         cosmos_access: ${{ parameters.cosmos_access }}
-        mode: ${{ parameters.mode }}
 metadata:
-  description: Provision a private .NET 10 Azure Function App in the selected subscription
-    and resource group. Optionally grant its managed identity access to approved Blob
-    and Cosmos DB containers.
+  description: Generate a request-specific Terraform file from live Azure selections, then run a Terraform Cloud plan, a Harness approval, and apply in the same pipeline. Development only.
   tags:
   - azure
   - terraform

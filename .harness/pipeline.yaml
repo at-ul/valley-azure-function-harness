@@ -1,281 +1,313 @@
 pipeline:
-  name: Provision Azure Function
-  identifier: Provision_Azure_Function
+  name: Provision Azure Function with Terraform Cloud and Harness approval
+  identifier: Provision_Azure_Function_TFC
   projectIdentifier: ValleyBankInfra
   orgIdentifier: Valley_Bank
-  tags: {}
+  description: Generate one request file, publish it to a dev feature branch, merge to dev, run a native Terraform Cloud plan, wait for native Harness approval, then apply with Terraform Cloud.
   variables:
-    - {name: environment, type: String, value: '<+input>.default(dev).allowedValues(dev,stage,prod)'}
+    - {name: environment, type: String, value: '<+input>.default(dev).allowedValues(dev)'}
     - {name: subscription_id, type: String, value: '<+input>'}
     - {name: resource_group, type: String, value: '<+input>'}
-    - {name: request_id, type: String, value: '<+input>.default(unavailable)'}
+    - {name: request_id, type: String, value: '<+input>'}
     - {name: application, type: String, value: '<+input>'}
     - {name: dept, type: String, value: '<+input>'}
     - {name: source_application, type: String, value: '<+input>'}
     - {name: owner, type: String, value: '<+input>'}
     - {name: os_type, type: String, value: '<+input>.default(Linux).allowedValues(Linux,Windows)'}
     - {name: service_plan, type: String, value: '<+input>'}
+    - {name: network_target, type: String, value: '<+input>'}
     - {name: network_profile, type: String, value: '<+input>'}
     - {name: host_storage, type: String, value: '<+input>'}
     - {name: monitoring_profile, type: String, value: '<+input>'}
     - {name: workload_type, type: String, value: '<+input>.default(unspecified)'}
-    - {name: blob_access, type: String, value: '<+input>'}
-    - {name: cosmos_access, type: String, value: '<+input>'}
-    - {name: mode, type: String, value: '<+input>'}
+    - {name: blob_access, type: String, value: '<+input>.default(none)'}
+    - {name: cosmos_access, type: String, value: '<+input>.default(none)'}
   stages:
     - stage:
-        name: Generate and provision
-        identifier: Function
-        type: IDP
-        delegateSelectors: [valley-idp-runner]
+        name: Create request feature branch
+        identifier: PrepareFeature
+        type: Custom
         spec:
-          cloneCodebase: false
-          caching:
-            enabled: false
-            paths: []
-          platform:
-            os: Linux
-            arch: Amd64
-          runtime:
-            type: Docker
-            spec: {}
           execution:
             steps:
               - step:
-                  name: Check out workflow and Jinja templates
-                  identifier: CloneHarness
-                  type: GitClone
+                  name: Read dev branch head
+                  identifier: DevHead
+                  type: Http
+                  timeout: 1m
                   spec:
-                    connectorRef: Valley_GitHub
+                    url: https://api.github.com/repos/at-ul/valley-azure-function-resources/git/ref/heads/dev
+                    method: GET
+                    headers:
+                      - {key: Authorization, value: 'Bearer <+secrets.getValue("ValleyTfcGitHubToken")>'}
+                      - {key: Accept, value: application/vnd.github+json}
+                    inputVariables: []
+                    assertion: '<+httpResponseCode> == 200 && <+json.object(httpResponseBody).object.sha.matches("[a-f0-9]{40}")>'
+                    outputVariables:
+                      - {name: Sha, type: String, value: '<+json.object(httpResponseBody).object.sha>'}
+              - step:
+                  name: Create the request branch
+                  identifier: CreateBranch
+                  type: Http
+                  timeout: 1m
+                  spec:
+                    url: https://api.github.com/repos/at-ul/valley-azure-function-resources/git/refs
+                    method: POST
+                    headers:
+                      - {key: Authorization, value: 'Bearer <+secrets.getValue("ValleyTfcGitHubToken")>'}
+                      - {key: Accept, value: application/vnd.github+json}
+                    inputVariables: []
+                    assertion: '<+httpResponseCode> == 201'
+                    outputVariables: []
+                    requestBody: '{"ref":"refs/heads/idp/dev/<+pipeline.variables.request_id>","sha":"<+pipeline.stages.PrepareFeature.spec.execution.steps.DevHead.output.outputVariables.Sha>"}'
+        timeout: 10m
+    - stage:
+        name: Revalidate the live Azure selections
+        identifier: ValidateAzure
+        type: Custom
+        spec:
+          execution:
+            steps:
+              - step:
+                  name: Verify the selected Function App and placement
+                  identifier: FunctionApp
+                  type: Http
+                  timeout: 1m
+                  spec:
+                    url: 'https://valley-idp-tag-picker-8ae72343.azurewebsites.net/api/inventory/resources?app=<+pipeline.variables.source_application>&environment=<+pipeline.variables.environment>&type=Microsoft.Web/sites&resource=<+pipeline.variables.network_target>'
+                    method: GET
+                    headers:
+                      - {key: x-functions-key, value: '<+secrets.getValue("account.Valley_Azure_Function_Picker_Key")>'}
+                    inputVariables: []
+                    assertion: '<+httpResponseCode> == 200 && <+json.object(httpResponseBody).items.size()> == 1 && "<+json.object(httpResponseBody).items[0].value>" == "<+pipeline.variables.network_target>" && "<+json.object(httpResponseBody).items[0].resourceGroup>" == "<+pipeline.variables.resource_group>" && "<+json.object(httpResponseBody).items[0].value>".contains("<+pipeline.variables.subscription_id>") && <+json.object(httpResponseBody).items[0].location.matches(".+")>'
+                    outputVariables:
+                      - {name: Location, type: String, value: '<+json.object(httpResponseBody).items[0].location>'}
+              - step:
+                  name: Verify the approved ingress and egress network pair
+                  identifier: Network
+                  type: Http
+                  timeout: 1m
+                  spec:
+                    url: 'https://valley-idp-tag-picker-8ae72343.azurewebsites.net/api/inventory/function-network?app=<+pipeline.variables.source_application>&environment=<+pipeline.variables.environment>&resource=<+pipeline.variables.network_target>&network=<+pipeline.variables.network_profile>'
+                    method: GET
+                    headers:
+                      - {key: x-functions-key, value: '<+secrets.getValue("account.Valley_Azure_Function_Picker_Key")>'}
+                    inputVariables: []
+                    assertion: '<+httpResponseCode> == 200 && <+json.object(httpResponseBody).items.size()> == 1 && "<+json.object(httpResponseBody).items[0].value>" == "<+pipeline.variables.network_profile>" && <+json.object(httpResponseBody).items[0].privateDnsZoneId.length()> > 0'
+                    outputVariables:
+                      - {name: Ingress, type: String, value: '<+json.object(httpResponseBody).items[0].ingressSubnetId>'}
+                      - {name: Egress, type: String, value: '<+json.object(httpResponseBody).items[0].egressSubnetId>'}
+                      - {name: Dns, type: String, value: '<+json.object(httpResponseBody).items[0].privateDnsZoneId>'}
+              - step:
+                  name: Verify the selected Functions host storage
+                  identifier: Storage
+                  type: Http
+                  timeout: 1m
+                  spec:
+                    url: 'https://valley-idp-tag-picker-8ae72343.azurewebsites.net/api/inventory/resources?app=<+pipeline.variables.source_application>&environment=<+pipeline.variables.environment>&type=Microsoft.Storage/storageAccounts&resource=<+pipeline.variables.host_storage>'
+                    method: GET
+                    headers:
+                      - {key: x-functions-key, value: '<+secrets.getValue("account.Valley_Azure_Function_Picker_Key")>'}
+                    inputVariables: []
+                    assertion: '<+httpResponseCode> == 200 && <+json.object(httpResponseBody).items.size()> == 1 && "<+json.object(httpResponseBody).items[0].value>" == "<+pipeline.variables.host_storage>" && "<+json.object(httpResponseBody).items[0].value>".contains("<+pipeline.variables.subscription_id>")'
+                    outputVariables: []
+              - step:
+                  name: Verify Application Insights and read its Log Analytics workspace
+                  identifier: Monitoring
+                  type: Http
+                  timeout: 1m
+                  spec:
+                    url: 'https://valley-idp-tag-picker-8ae72343.azurewebsites.net/api/inventory/resources?app=<+pipeline.variables.source_application>&environment=<+pipeline.variables.environment>&type=Microsoft.Insights/components&resource=<+pipeline.variables.monitoring_profile>'
+                    method: GET
+                    headers:
+                      - {key: x-functions-key, value: '<+secrets.getValue("account.Valley_Azure_Function_Picker_Key")>'}
+                    inputVariables: []
+                    assertion: '<+httpResponseCode> == 200 && <+json.object(httpResponseBody).items.size()> == 1 && "<+json.object(httpResponseBody).items[0].value>" == "<+pipeline.variables.monitoring_profile>" && "<+json.object(httpResponseBody).items[0].value>".contains("<+pipeline.variables.subscription_id>") && <+json.object(httpResponseBody).items[0].workspaceId.matches(".+")>'
+                    outputVariables:
+                      - {name: Workspace, type: String, value: '<+json.object(httpResponseBody).items[0].workspaceId>'}
+        timeout: 5m
+    - stage:
+        name: Generate request Terraform
+        identifier: Generate
+        type: IDP
+        spec:
+          cloneCodebase: false
+          caching: {enabled: false, paths: []}
+          platform: {os: Linux, arch: Amd64}
+          runtime: {type: Cloud}
+          execution:
+            steps:
+              - step:
+                  name: Clone Jinja template repository
+                  identifier: CloneTemplate
+                  type: GitClone
+                  timeout: 5m
+                  spec:
+                    connectorRef: Valley_GitHub_At_Ul
                     repoName: valley-azure-function-harness
                     cloneDirectory: harness-src
-                    build:
-                      type: branch
-                      spec:
-                        branch: main
+                    build: {type: branch, spec: {branch: feat/harness-tfc-approval}}
               - step:
-                  name: Check out the selected environment branch
+                  name: Clone the request branch
                   identifier: CloneResources
                   type: GitClone
+                  timeout: 5m
                   spec:
-                    connectorRef: Valley_GitHub
+                    connectorRef: Valley_GitHub_At_Ul
                     repoName: valley-azure-function-resources
                     cloneDirectory: resources-src
-                    build:
-                      type: branch
-                      spec:
-                        branch: <+pipeline.variables.environment>
+                    build: {type: branch, spec: {branch: 'idp/dev/<+pipeline.variables.request_id>'}}
               - step:
-                  name: Check out the pinned Terraform module
-                  identifier: CloneModule
-                  type: GitClone
+                  name: Render the request specific Terraform file
+                  identifier: Render
+                  type: CookieCutter
+                  timeout: 5m
                   spec:
-                    connectorRef: AHEAD_Function_Module_GitHub_App
-                    cloneDirectory: module-src
-                    build:
-                      type: commitSha
-                      spec:
-                        commitSha: c6776ea49fd1e246e0a1b6d0a6d100ef2b9b03f5
+                    templateType: private
+                    pathForTemplate: harness-src/templates/tfc-function
+                    outputDirectory: resources-src/terraform
+                    cookieCutterVariables:
+                      request_id: <+pipeline.variables.request_id>
+                      application: <+pipeline.variables.application>
+                      department: <+pipeline.variables.dept>
+                      resource_group: <+pipeline.variables.resource_group>
+                      location: <+pipeline.stages.ValidateAzure.spec.execution.steps.FunctionApp.output.outputVariables.Location>
+                      owner: <+pipeline.variables.owner>
+                      workload_type: <+pipeline.variables.workload_type>
+                      source_application: <+pipeline.variables.source_application>
+                      os_type: <+pipeline.variables.os_type>
+                      plan_sku: <+pipeline.variables.service_plan>
+                      host_storage_id: <+pipeline.variables.host_storage>
+                      insights_id: <+pipeline.variables.monitoring_profile>
+                      workspace_id: <+pipeline.stages.ValidateAzure.spec.execution.steps.Monitoring.output.outputVariables.Workspace>
+                      outbound_subnet_id: <+pipeline.stages.ValidateAzure.spec.execution.steps.Network.output.outputVariables.Egress>
+                      inbound_subnet_id: <+pipeline.stages.ValidateAzure.spec.execution.steps.Network.output.outputVariables.Ingress>
+                      private_dns_zone_id: <+pipeline.stages.ValidateAzure.spec.execution.steps.Network.output.outputVariables.Dns>
+                      blob_access: <+pipeline.variables.blob_access>
+                      cosmos_access: <+pipeline.variables.cosmos_access>
+                    verbose: false
+                    overwriteIfExists: false
               - step:
-                  name: Print request JSON and render Terraform
-                  identifier: Generate
-                  type: Run
+                  name: Push only the request Terraform file
+                  identifier: Push
+                  type: DirectPush
+                  timeout: 5m
                   spec:
-                    shell: Bash
-                    envVariables:
-                      ENVIRONMENT: <+pipeline.variables.environment>
-                      SUBSCRIPTION_ID: <+pipeline.variables.subscription_id>
-                      RESOURCE_GROUP: <+pipeline.variables.resource_group>
-                      REQUEST_ID: <+pipeline.variables.request_id>
-                      PIPELINE_EXECUTION_ID: <+pipeline.executionId>
-                      APPLICATION: <+pipeline.variables.application>
-                      DEPT: <+pipeline.variables.dept>
-                      SOURCE_APPLICATION: <+pipeline.variables.source_application>
-                      VALLEY_DISCOVERY_KEY: <+secrets.getValue("account.ValleyAzureInventoryAPIMKey")>
-                      OWNER: <+pipeline.variables.owner>
-                      OS_TYPE: <+pipeline.variables.os_type>
-                      SERVICE_PLAN: <+pipeline.variables.service_plan>
-                      NETWORK_PROFILE: <+pipeline.variables.network_profile>
-                      HOST_STORAGE: <+pipeline.variables.host_storage>
-                      MONITORING_PROFILE: <+pipeline.variables.monitoring_profile>
-                      WORKLOAD_TYPE: <+pipeline.variables.workload_type>
-                      BLOB_ACCESS: <+pipeline.variables.blob_access>
-                      COSMOS_ACCESS: <+pipeline.variables.cosmos_access>
-                      MODE: <+pipeline.variables.mode>
-                    command: |-
-                      set -euo pipefail
-                      umask 077
-                      python3 -m venv run/venv
-                      run/venv/bin/pip -q install -r harness-src/requirements.txt
-                      if [ "${REQUEST_ID:-unavailable}" = unavailable ]; then
-                        export REQUEST_ID="$PIPELINE_EXECUTION_ID"
-                        printf 'Using pipeline execution %s as the request identifier.\n' "$REQUEST_ID"
-                      fi
-                      run/venv/bin/python harness-src/scripts/codegen.py --resources resources-src --module module-src --output run/config --evidence run/evidence
-                      printf '%s\n' "Onboarded Terraform files from $ENVIRONMENT:"
-                      for file in backend.tf providers.tf; do
-                        cp "resources-src/terraform/$file" "run/config/$file"
-                        cat "resources-src/terraform/$file"
-                      done
-                      cp resources-src/terraform/ahead/outputs.tf run/config/outputs.tf
-                      cat run/config/outputs.tf
-                      export FunctionName="$(jq -er '.compute.name' run/evidence/request.json)"
-                      export ModuleRevision="$(jq -er '.moduleRevision' run/evidence/manifest.json)"
-                      export FeatureBranch="$(bash harness-src/scripts/prepare-publication.sh resources-src run/config run/evidence name "$PIPELINE_EXECUTION_ID")"
+                    connectorType: Github
+                    connectorRef: Valley_GitHub_At_Ul
+                    organization: at-ul
+                    repository: valley-azure-function-resources
+                    codeDirectory: resources-src
+                    branch: 'idp/dev/<+pipeline.variables.request_id>'
+        timeout: 30m
+    - stage:
+        name: Merge the request into dev
+        identifier: MergeToDev
+        type: Custom
+        spec:
+          execution:
+            steps:
+              - step:
+                  name: Open request pull request
+                  identifier: OpenPullRequest
+                  type: Http
+                  timeout: 1m
+                  spec:
+                    url: https://api.github.com/repos/at-ul/valley-azure-function-resources/pulls
+                    method: POST
+                    headers:
+                      - {key: Authorization, value: 'Bearer <+secrets.getValue("ValleyTfcGitHubToken")>'}
+                      - {key: Accept, value: application/vnd.github+json}
+                    inputVariables: []
+                    assertion: '<+httpResponseCode> == 201'
                     outputVariables:
-                      - name: FunctionName
-                      - name: ModuleRevision
-                      - name: FeatureBranch
+                      - {name: Number, type: String, value: '<+json.object(httpResponseBody).number>'}
+                      - {name: HeadSha, type: String, value: '<+json.object(httpResponseBody).head.sha>'}
+                    requestBody: '{"title":"<+pipeline.variables.request_id> Azure Function","head":"idp/dev/<+pipeline.variables.request_id>","base":"dev","body":"Harness IDP request <+pipeline.variables.request_id>."}'
               - step:
-                  name: Validate generated Terraform
-                  identifier: Validate
-                  type: Run
+                  name: Merge the request commit into dev
+                  identifier: MergePullRequest
+                  type: Http
+                  timeout: 1m
                   spec:
-                    shell: Bash
-                    command: |-
-                      set -euo pipefail
-                      bash harness-src/scripts/setup-terraform.sh
-                      source harness-src/scripts/terraform-env.sh
-                      terraform -chdir=run/config fmt "$(jq -er '.terraformFile' run/evidence/request.json)"
-                      terraform -chdir=run/config init -backend=false -input=false
-                      terraform -chdir=run/config validate -no-color
+                    url: 'https://api.github.com/repos/at-ul/valley-azure-function-resources/pulls/<+pipeline.stages.MergeToDev.spec.execution.steps.OpenPullRequest.output.outputVariables.Number>/merge'
+                    method: PUT
+                    headers:
+                      - {key: Authorization, value: 'Bearer <+secrets.getValue("ValleyTfcGitHubToken")>'}
+                      - {key: Accept, value: application/vnd.github+json}
+                    inputVariables: []
+                    assertion: '<+httpResponseCode> == 200 && <+json.object(httpResponseBody).merged> == true'
+                    outputVariables: []
+                    requestBody: '{"sha":"<+pipeline.stages.MergeToDev.spec.execution.steps.OpenPullRequest.output.outputVariables.HeadSha>","merge_method":"merge"}'
+        timeout: 10m
+    - stage:
+        name: Plan in Terraform Cloud
+        identifier: TfcPlan
+        type: Custom
+        spec:
+          execution:
+            steps:
               - step:
-                  name: Plan and show Terraform changes
+                  type: TerraformCloudRun
+                  name: Terraform Cloud Plan
                   identifier: Plan
-                  type: Run
-                  timeout: 10m
-                  when:
-                    stageStatus: Success
-                    condition: <+pipeline.variables.mode> != "validate"
+                  timeout: 45m
                   spec:
-                    shell: Bash
-                    command: |-
-                      set -euo pipefail
-                      umask 077
-                      source harness-src/scripts/terraform-env.sh
-                      run/venv/bin/python harness-src/scripts/lifecycle.py network "$PWD/run/config" "$PWD/run/evidence"
-                      manifest=run/evidence/manifest.json
-                      terraform -chdir=run/config init -reconfigure -input=false \
-                        -backend-config="resource_group_name=$(jq -er '.state.resource_group' "$manifest")" \
-                        -backend-config="storage_account_name=$(jq -er '.state.account' "$manifest")" \
-                        -backend-config="container_name=$(jq -er '.state.container' "$manifest")" \
-                        -backend-config="key=$(jq -er '.state.key' "$manifest")"
-                      terraform -chdir=run/config plan -input=false -lock-timeout=5m -out=create.tfplan -no-color
-                      run/venv/bin/python harness-src/scripts/lifecycle.py plan "$PWD/run/config" "$PWD/run/evidence"
-                      export Changes="$(jq -er '.changes | length' run/evidence/plan-summary.json)"
-                    outputVariables:
-                      - name: Changes
+                    runType: Plan
+                    runMessage: 'Harness IDP request <+pipeline.variables.request_id>: plan for <+pipeline.variables.application>'
+                    spec:
+                      provisionerIdentifier: valley_function_idp_dev
+                      connectorRef: AHEAD_TFC
+                      organization: Ahead
+                      workspace: ws-QGv7486XWB52gpvY
+                      discardPendingRuns: false
+                      command: Apply
+                      variables: []
+                      overridePolicies: false
+                      targets: []
+        timeout: 50m
+    - stage:
+        name: Harness approval
+        identifier: Approval
+        type: Custom
+        spec:
+          execution:
+            steps:
               - step:
-                  name: Prepare the request feature branch
-                  identifier: PrepareFeature
-                  type: Run
-                  when:
-                    stageStatus: Success
-                    condition: <+pipeline.variables.mode> == "apply"
+                  type: HarnessApproval
+                  name: Approve Terraform Cloud plan
+                  identifier: HarnessPlanApproval
+                  timeout: 1d
                   spec:
-                    shell: Bash
-                    envVariables:
-                      PIPELINE_EXECUTION_ID: <+pipeline.executionId>
-                    command: |-
-                      set -euo pipefail
-                      filename="$(jq -er '.terraformFile' run/evidence/request.json)"
-                      destination="$(bash harness-src/scripts/prepare-publication.sh resources-src run/config run/evidence path "$PIPELINE_EXECUTION_ID")"
-                      export PublishRequired=no
-                      if [ -e "resources-src/$destination" ]; then
-                        cmp "run/config/$filename" "resources-src/$destination" || {
-                          printf '%s\n' "The existing request file differs from this run: $destination" >&2
-                          exit 1
-                        }
-                        printf '%s\n' "Request file already published: $destination"
-                      else
-                        bash harness-src/scripts/prepare-publication.sh resources-src run/config run/evidence feature "$PIPELINE_EXECUTION_ID"
-                        export PublishRequired=yes
-                      fi
-                    outputVariables:
-                      - name: PublishRequired
+                    approvalMessage: 'Review the Terraform Cloud plan for request <+pipeline.variables.request_id>. Plan run: https://app.terraform.io/app/Ahead/workspaces/valley-functions-dev/runs/<+pipeline.stages.TfcPlan.spec.execution.steps.Plan.runData.runId>. Approve to apply this plan.'
+                    includePipelineExecutionHistory: true
+                    approvers:
+                      userGroups: [_project_all_users]
+                      minimumCount: 1
+                      disallowPipelineExecutor: true
+                    approverInputs: []
+        timeout: 1d
+    - stage:
+        name: Apply the approved Terraform Cloud plan
+        identifier: TfcApply
+        type: Custom
+        spec:
+          execution:
+            steps:
               - step:
-                  name: Push the request feature branch
-                  identifier: PublishFeature
-                  type: DirectPush
-                  when:
-                    stageStatus: Success
-                    condition: <+pipeline.variables.mode> == "apply" && <+execution.steps.PrepareFeature.output.outputVariables.PublishRequired> == "yes"
-                  spec:
-                    connectorType: Github
-                    connectorRef: Valley_GitHub
-                    organization: congr-atul-ations
-                    repository: valley-azure-function-resources
-                    codeDirectory: resources-src
-                    branch: <+execution.steps.Generate.output.outputVariables.FeatureBranch>
-              - step:
-                  name: Prepare the environment merge commit
-                  identifier: PrepareMerge
-                  type: Run
-                  when:
-                    stageStatus: Success
-                    condition: <+pipeline.variables.mode> == "apply" && <+execution.steps.PrepareFeature.output.outputVariables.PublishRequired> == "yes"
-                  spec:
-                    shell: Bash
-                    envVariables:
-                      PIPELINE_EXECUTION_ID: <+pipeline.executionId>
-                    command: |-
-                      bash harness-src/scripts/prepare-publication.sh resources-src run/config run/evidence merge "$PIPELINE_EXECUTION_ID"
-              - step:
-                  name: Publish the merge to the selected environment branch
-                  identifier: PublishMerge
-                  type: DirectPush
-                  when:
-                    stageStatus: Success
-                    condition: <+pipeline.variables.mode> == "apply" && <+execution.steps.PrepareFeature.output.outputVariables.PublishRequired> == "yes"
-                  spec:
-                    connectorType: Github
-                    connectorRef: Valley_GitHub
-                    organization: congr-atul-ations
-                    repository: valley-azure-function-resources
-                    codeDirectory: resources-src
-                    branch: <+pipeline.variables.environment>
-              - step:
-                  name: Apply the saved plan
+                  type: TerraformCloudRun
+                  name: Terraform Cloud Apply
                   identifier: Apply
-                  type: Run
-                  timeout: 35m
-                  when:
-                    stageStatus: Success
-                    condition: <+pipeline.variables.mode> == "apply"
+                  timeout: 45m
                   spec:
-                    shell: Bash
-                    command: |-
-                      set -euo pipefail
-                      umask 077
-                      source harness-src/scripts/terraform-env.sh
-                      digest="$(jq -er '.sha256' run/evidence/plan-summary.json)"
-                      printf '%s  %s\n' "$digest" run/config/create.tfplan | sha256sum -c -
-                      terraform -chdir=run/config apply -input=false -lock-timeout=5m -no-color create.tfplan > run/apply.log 2>&1 || {
-                        grep -A8 -E '^Error:|^[[:space:]]+Status:' run/apply.log || true
-                        exit 1
-                      }
-                      grep -E 'Creation complete|Apply complete' run/apply.log
-              - step:
-                  name: Verify the Azure Function App
-                  identifier: Verify
-                  type: Run
-                  when:
-                    stageStatus: Success
-                    condition: <+pipeline.variables.mode> == "apply"
-                  spec:
-                    shell: Bash
-                    envVariables:
-                      PIPELINE_EXECUTION_ID: <+pipeline.executionId>
-                    command: |-
-                      set -euo pipefail
-                      source harness-src/scripts/terraform-env.sh
-                      run/venv/bin/python harness-src/scripts/lifecycle.py verify "$PWD/run/config" "$PWD/run/evidence"
-                      export FunctionUrl="$(jq -er '"https://" + .functionHostname' run/evidence/provision-result.json)"
-                      target="$(jq -er '.environment' run/evidence/request.json)"
-                      destination="$(bash harness-src/scripts/prepare-publication.sh resources-src run/config run/evidence path "$PIPELINE_EXECUTION_ID")"
-                      export ResourceDirectory="https://github.com/congr-atul-ations/valley-azure-function-resources/tree/$target/${destination%/*}"
-                      export ResourceFileUrl="https://github.com/congr-atul-ations/valley-azure-function-resources/blob/$target/$destination"
-                    outputVariables:
-                      - name: FunctionUrl
-                      - name: ResourceDirectory
-                      - name: ResourceFileUrl
+                    runType: Apply
+                    spec:
+                      provisionerIdentifier: valley_function_idp_dev
+                      connectorRef: AHEAD_TFC
+                      organization: Ahead
+                      workspace: ws-QGv7486XWB52gpvY
+                      discardPendingRuns: false
+                      variables: []
+                      overridePolicies: false
+                      targets: []
+        timeout: 50m
