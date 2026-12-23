@@ -8,7 +8,7 @@ pipeline:
     - {name: environment, type: String, value: '<+input>.default(dev).allowedValues(dev)'}
     - {name: subscription_id, type: String, value: '<+input>'}
     - {name: resource_group, type: String, value: '<+input>'}
-    - {name: request_id, type: String, value: '<+input>'}
+    - {name: request_id, type: String, value: '<+pipeline.executionId>'}
     - {name: application, type: String, value: '<+input>'}
     - {name: dept, type: String, value: '<+input>'}
     - {name: source_application, type: String, value: '<+input>'}
@@ -134,7 +134,7 @@ pipeline:
           cloneCodebase: false
           caching: {enabled: false, paths: []}
           platform: {os: Linux, arch: Amd64}
-          runtime: {type: Cloud}
+          runtime: {type: Cloud, spec: {}}
           execution:
             steps:
               - step:

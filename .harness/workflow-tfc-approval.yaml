@@ -222,7 +222,6 @@ spec:
         environment: ${{ parameters.environment }}
         subscription_id: ${{ parameters.subscription_id }}
         resource_group: ${{ parameters.resource_group }}
-        request_id: ${{ context.task.id }}
         application: ${{ parameters.application }}
         dept: ${{ parameters.dept }}
         source_application: ${{ parameters.source_application }}
