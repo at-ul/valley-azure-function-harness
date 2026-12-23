@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import re
 import time
 from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
@@ -87,10 +88,14 @@ def function_network(matches, selected_id, token):
             token,
         ).get("value", [])
         zone_ids = sorted({
-            zone["id"]
+            zone["properties"]["privateDnsZoneId"]
             for group in zone_groups
             for zone in group.get("properties", {}).get("privateDnsZoneConfigs", [])
-            if zone.get("properties", {}).get("privateDnsZoneId")
+            if re.fullmatch(
+                r"/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\.Network/privateDnsZones/[^/]+",
+                zone.get("properties", {}).get("privateDnsZoneId") or "",
+                re.IGNORECASE,
+            )
         })
         if len(zone_ids) != 1:
             continue

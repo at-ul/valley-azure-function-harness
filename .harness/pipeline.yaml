@@ -94,7 +94,7 @@ pipeline:
                     headers:
                       - {key: x-functions-key, value: '<+secrets.getValue("account.Valley_Azure_Function_Picker_Key")>'}
                     inputVariables: []
-                    assertion: '<+httpResponseCode> == 200 && <+json.object(httpResponseBody).items.size()> == 1 && "<+json.object(httpResponseBody).items[0].value>" == "<+pipeline.variables.network_profile>" && <+json.object(httpResponseBody).items[0].privateDnsZoneId.length()> > 0'
+                    assertion: '<+httpResponseCode> == 200 && <+json.object(httpResponseBody).items.size()> == 1 && "<+json.object(httpResponseBody).items[0].value>" == "<+pipeline.variables.network_profile>" && <+json.object(httpResponseBody).items[0].privateDnsZoneId.matches("(?i)/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft[.]Network/privateDnsZones/[^/]+")>'
                     outputVariables:
                       - {name: Ingress, type: String, value: '<+json.object(httpResponseBody).items[0].ingressSubnetId>'}
                       - {name: Egress, type: String, value: '<+json.object(httpResponseBody).items[0].egressSubnetId>'}
