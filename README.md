@@ -1,6 +1,6 @@
 # Azure Function IDP workflow
 
-This dev-only proof of concept takes a Harness IDP request, discovers existing application resources live from Azure, generates one Terraform file named with the Harness request ID, and publishes it through a request branch and pull request to `dev`.
+This dev-only proof of concept takes a Harness IDP request, discovers existing application resources live from Azure, generates one Terraform file named with the provisioning request UUID, and publishes it through a request branch and pull request to `dev`.
 
 ## Run sequence
 
@@ -28,8 +28,8 @@ The source in `azure-inventory/` uses the Function App managed identity and live
 
 ## Run behavior
 
-This branch is a draft. The pipeline requires the IDP execution UUID before it can run. The form must supply it from a supported Harness execution context. The live IDP probe returned an empty value for `context.task.id` and the other tested context fields. Do not substitute the pipeline execution ID or a generated UUID.
+The first stage derives a UUID from the Harness pipeline execution ID. Step retries within the same execution produce the same UUID. When restarting a request as a new execution, set `resume_request_id` to the UUID printed by the first run. A fresh IDP submission intentionally gets a new UUID. The UUID names both the request branch and the Terraform file.
 
-The OAuth connector has been verified for clone and branch push. Native HTTP steps also created and merged a pull request between isolated test branches using the connector’s backing OAuth secret. They do not need the old PAT. The draft remains blocked on the actual IDP request-ID handoff. Before rollout, also verify that retries reuse the same request branch and PR and that the inventory service revalidates optional data grants on the server. Form dropdowns are not an authorization boundary.
+The OAuth connector has been verified for clone and branch push. Native HTTP steps also created and merged a pull request between isolated test branches using the connector’s backing OAuth secret. They do not need the old PAT.  Before rollout, also verify that retries reuse the same request branch and PR and that the inventory service revalidates optional data grants on the server. Form dropdowns are not an authorization boundary.
 
 The native Plan step queues a workspace run after merge. A VCS event can also queue a run, and a VCS configuration version may arrive late. Verify the workspace trigger settings and pending queue before the end-to-end run. The commit verification stage must fail before approval if the native plan picks up a different revision. An authorized reviewer must approve the verified plan in Harness before the matching native Apply step can proceed.
