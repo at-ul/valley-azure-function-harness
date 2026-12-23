@@ -46,7 +46,6 @@ pipeline:
                       - {name: ResumeId, type: String, value: '<+pipeline.variables.resume_request_id>'}
                     outputVariables:
                       - {name: RequestId, type: String, value: RequestId}
-                      - {name: RequestKey, type: String, value: RequestKey}
                     source:
                       type: Inline
                       spec:
@@ -60,8 +59,7 @@ pipeline:
                             RequestId="$ResumeId"
                           fi
                           [[ "$RequestId" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-a[0-9a-f]{3}-[0-9a-f]{12}$ ]]
-                          RequestKey=${RequestId//-/_}
-                          export RequestId RequestKey
+                          export RequestId
                           printf 'Provisioning request UUID: %s\n' "$RequestId"
         timeout: 5m
     - stage:
@@ -272,7 +270,7 @@ pipeline:
                   type: TerraformPlan
                   timeout: 45m
                   spec:
-                    provisionerIdentifier: 'valley_dev_<+pipeline.stages.RequestIdentity.spec.execution.steps.GenerateUUID.output.outputVariables.RequestKey>'
+                    provisionerIdentifier: valley_function_dev_saved_plan
                     delegateSelectors: [valley-idp-azure]
                     configuration:
                       command: Apply
@@ -341,7 +339,7 @@ pipeline:
                   type: TerraformApply
                   timeout: 45m
                   spec:
-                    provisionerIdentifier: 'valley_dev_<+pipeline.stages.RequestIdentity.spec.execution.steps.GenerateUUID.output.outputVariables.RequestKey>'
+                    provisionerIdentifier: valley_function_dev_saved_plan
                     delegateSelectors: [valley-idp-azure]
                     configuration:
                       type: InheritFromPlan
