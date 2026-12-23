@@ -11,7 +11,8 @@ data "azurerm_application_insights" "app_{{ request_label }}" {
 }
 
 module "app_{{ request_label }}" {
-  source = "git::ssh://git@github.com/at-ul/terraform-azurerm-functionapp.git?ref=c6776ea49fd1e246e0a1b6d0a6d100ef2b9b03f5"
+  source  = "app.terraform.io/Ahead/valley-functionapp/azurerm"
+  version = "1.0.0"
 
   function_app_name   = {{ hcl(app) }}
   os_type             = {{ hcl(cookiecutter.os_type) }}
