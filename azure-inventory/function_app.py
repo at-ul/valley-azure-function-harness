@@ -113,6 +113,81 @@ def options(values):
     return [{"value": value, "label": value} for value in sorted(set(values))]
 
 
+@app.route(route="validate-function-request", methods=["POST"])
+def validate_function_request(req: func.HttpRequest) -> func.HttpResponse:
+    expected_types = {
+        "networkTarget": "microsoft.web/sites",
+        "storage": "microsoft.storage/storageaccounts",
+        "monitoring": "microsoft.insights/components",
+    }
+    access_types = {
+        "blobAccess": "microsoft.storage/storageaccounts/blobservices/containers",
+        "cosmosAccess": "microsoft.documentdb/databaseaccounts/sqldatabases/containers",
+    }
+    fields = {"app", "environment", "subscription", "resourceGroup", "network",
+              *expected_types, *access_types}
+    try:
+        request = req.get_json()
+    except ValueError:
+        return response(400, {"error": "Invalid JSON"})
+    if (
+        not isinstance(request, dict)
+        or set(request) != fields
+        or any(not isinstance(value, str) or not value or len(value) > 2048 for value in request.values())
+    ):
+        return response(400, {"error": "Invalid request fields"})
+    if request["environment"] != "dev" or request["subscription"].lower() != subscription.lower():
+        return response(422, {"error": "Unapproved deployment environment or subscription"})
+
+    try:
+        token = credential.get_token("https://management.azure.com/.default").token
+        matches = [
+            resource for resource in inventory(token)
+            if resource["tags"]["app"] == request["app"]
+            and resource["tags"]["environment"] == request["environment"]
+        ]
+        resources = {resource["id"].lower(): resource for resource in matches}
+        for field, resource_type in expected_types.items():
+            selected = resources.get(request[field].lower(), {})
+            if selected.get("type", "").lower() != resource_type:
+                return response(422, {"error": f"Invalid {field} selection"})
+        site = resources[request["networkTarget"].lower()]
+        site_group = site["id"].split("/")[4]
+        if site_group.lower() != request["resourceGroup"].lower() or not site.get("location"):
+            return response(422, {"error": "Invalid Function App placement"})
+
+        for field, resource_type in access_types.items():
+            if request[field] == "none":
+                continue
+            scope, _, mode = request[field].rpartition(":")
+            selected = resources.get(scope.lower(), {})
+            if mode not in {"read", "write"} or selected.get("type", "").lower() != resource_type:
+                return response(422, {"error": f"Invalid {field} selection"})
+
+        networks = [
+            network for network in function_network(matches, site["id"], token)
+            if network["value"].lower() == request["network"].lower()
+        ]
+        if len(networks) != 1:
+            return response(422, {"error": "Invalid Function App network selection"})
+        insights = resources[request["monitoring"].lower()]
+        detail = arm_get(
+            f"https://management.azure.com{quote(insights['id'], safe='/')}?api-version=2020-02-02",
+            token,
+        )
+        workspace = detail.get("properties", {}).get("WorkspaceResourceId")
+        if not workspace:
+            return response(422, {"error": "Application Insights has no linked Log Analytics workspace"})
+        return response(200, {
+            "location": site["location"],
+            "network": networks[0],
+            "workspaceId": workspace,
+        })
+    except Exception:
+        logging.exception("Azure Function request validation failed")
+        return response(502, {"error": "Azure Function request validation failed"})
+
+
 @app.route(route="inventory/{kind}", methods=["GET"])
 def discover(req: func.HttpRequest) -> func.HttpResponse:
     kind = req.route_params.get("kind")

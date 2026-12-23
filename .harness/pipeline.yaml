@@ -70,94 +70,25 @@ pipeline:
           execution:
             steps:
               - step:
-                  name: Verify the selected Function App and placement
-                  identifier: FunctionApp
+                  name: Validate the tagged Azure dependencies
+                  identifier: ValidateDependencies
                   type: Http
-                  timeout: 1m
+                  timeout: 2m
                   spec:
-                    url: 'https://valley-idp-tag-picker-8ae72343.azurewebsites.net/api/inventory/resources?app=<+pipeline.variables.source_application>&environment=<+pipeline.variables.environment>&type=Microsoft.Web/sites&resource=<+pipeline.variables.network_target>'
-                    method: GET
+                    url: https://valley-idp-tag-picker-8ae72343.azurewebsites.net/api/validate-function-request
+                    method: POST
                     headers:
                       - {key: x-functions-key, value: '<+secrets.getValue("account.Valley_Azure_Function_Picker_Key")>'}
+                      - {key: Content-Type, value: application/json}
                     inputVariables: []
-                    assertion: '<+httpResponseCode> == 200 && <+json.object(httpResponseBody).items.size()> == 1 && "<+json.object(httpResponseBody).items[0].value>" == "<+pipeline.variables.network_target>" && "<+json.object(httpResponseBody).items[0].resourceGroup>" == "<+pipeline.variables.resource_group>" && "<+json.object(httpResponseBody).items[0].value>".contains("<+pipeline.variables.subscription_id>") && <+json.object(httpResponseBody).items[0].location.matches(".+")>'
+                    assertion: '<+httpResponseCode> == 200 && <+json.object(httpResponseBody).location.matches(".+")> && <+json.object(httpResponseBody).workspaceId.matches(".+")> && <+json.object(httpResponseBody).network.privateDnsZoneId.matches("(?i)/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft[.]Network/privateDnsZones/[^/]+")>'
+                    requestBody: '{"app":"<+pipeline.variables.source_application>","environment":"<+pipeline.variables.environment>","subscription":"<+pipeline.variables.subscription_id>","resourceGroup":"<+pipeline.variables.resource_group>","network":"<+pipeline.variables.network_profile>","networkTarget":"<+pipeline.variables.network_target>","storage":"<+pipeline.variables.host_storage>","monitoring":"<+pipeline.variables.monitoring_profile>","blobAccess":"<+pipeline.variables.blob_access>","cosmosAccess":"<+pipeline.variables.cosmos_access>"}'
                     outputVariables:
-                      - {name: Location, type: String, value: '<+json.object(httpResponseBody).items[0].location>'}
-              - step:
-                  name: Verify the approved ingress and egress network pair
-                  identifier: Network
-                  type: Http
-                  timeout: 1m
-                  spec:
-                    url: 'https://valley-idp-tag-picker-8ae72343.azurewebsites.net/api/inventory/function-network?app=<+pipeline.variables.source_application>&environment=<+pipeline.variables.environment>&resource=<+pipeline.variables.network_target>&network=<+pipeline.variables.network_profile>'
-                    method: GET
-                    headers:
-                      - {key: x-functions-key, value: '<+secrets.getValue("account.Valley_Azure_Function_Picker_Key")>'}
-                    inputVariables: []
-                    assertion: '<+httpResponseCode> == 200 && <+json.object(httpResponseBody).items.size()> == 1 && "<+json.object(httpResponseBody).items[0].value>" == "<+pipeline.variables.network_profile>" && <+json.object(httpResponseBody).items[0].privateDnsZoneId.matches("(?i)/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft[.]Network/privateDnsZones/[^/]+")>'
-                    outputVariables:
-                      - {name: Ingress, type: String, value: '<+json.object(httpResponseBody).items[0].ingressSubnetId>'}
-                      - {name: Egress, type: String, value: '<+json.object(httpResponseBody).items[0].egressSubnetId>'}
-                      - {name: Dns, type: String, value: '<+json.object(httpResponseBody).items[0].privateDnsZoneId>'}
-              - step:
-                  name: Verify the selected Functions host storage
-                  identifier: Storage
-                  type: Http
-                  timeout: 1m
-                  spec:
-                    url: 'https://valley-idp-tag-picker-8ae72343.azurewebsites.net/api/inventory/resources?app=<+pipeline.variables.source_application>&environment=<+pipeline.variables.environment>&type=Microsoft.Storage/storageAccounts&resource=<+pipeline.variables.host_storage>'
-                    method: GET
-                    headers:
-                      - {key: x-functions-key, value: '<+secrets.getValue("account.Valley_Azure_Function_Picker_Key")>'}
-                    inputVariables: []
-                    assertion: '<+httpResponseCode> == 200 && <+json.object(httpResponseBody).items.size()> == 1 && "<+json.object(httpResponseBody).items[0].value>" == "<+pipeline.variables.host_storage>" && "<+json.object(httpResponseBody).items[0].value>".contains("<+pipeline.variables.subscription_id>")'
-                    outputVariables: []
-              - step:
-                  name: Verify Application Insights and read its Log Analytics workspace
-                  identifier: Monitoring
-                  type: Http
-                  timeout: 1m
-                  spec:
-                    url: 'https://valley-idp-tag-picker-8ae72343.azurewebsites.net/api/inventory/resources?app=<+pipeline.variables.source_application>&environment=<+pipeline.variables.environment>&type=Microsoft.Insights/components&resource=<+pipeline.variables.monitoring_profile>'
-                    method: GET
-                    headers:
-                      - {key: x-functions-key, value: '<+secrets.getValue("account.Valley_Azure_Function_Picker_Key")>'}
-                    inputVariables: []
-                    assertion: '<+httpResponseCode> == 200 && <+json.object(httpResponseBody).items.size()> == 1 && "<+json.object(httpResponseBody).items[0].value>" == "<+pipeline.variables.monitoring_profile>" && "<+json.object(httpResponseBody).items[0].value>".contains("<+pipeline.variables.subscription_id>") && <+json.object(httpResponseBody).items[0].workspaceId.matches(".+")>'
-                    outputVariables:
-                      - {name: Workspace, type: String, value: '<+json.object(httpResponseBody).items[0].workspaceId>'}
-              - step:
-                  name: Verify the selected Blob access grant
-                  identifier: BlobAccess
-                  type: Http
-                  timeout: 1m
-                  when:
-                    stageStatus: Success
-                    condition: '<+pipeline.variables.blob_access> != "none"'
-                  spec:
-                    url: 'https://valley-idp-tag-picker-8ae72343.azurewebsites.net/api/inventory/access?app=<+pipeline.variables.source_application>&environment=<+pipeline.variables.environment>&type=Microsoft.Storage/storageAccounts/blobServices/containers&selection=<+pipeline.variables.blob_access>'
-                    method: GET
-                    headers:
-                      - {key: x-functions-key, value: '<+secrets.getValue("account.Valley_Azure_Function_Picker_Key")>'}
-                    inputVariables: []
-                    assertion: '<+httpResponseCode> == 200 && <+json.object(httpResponseBody).items.size()> == 1 && <+json.object(httpResponseBody).items[0].value> == <+pipeline.variables.blob_access>'
-                    outputVariables: []
-              - step:
-                  name: Verify the selected Cosmos access grant
-                  identifier: CosmosAccess
-                  type: Http
-                  timeout: 1m
-                  when:
-                    stageStatus: Success
-                    condition: '<+pipeline.variables.cosmos_access> != "none"'
-                  spec:
-                    url: 'https://valley-idp-tag-picker-8ae72343.azurewebsites.net/api/inventory/access?app=<+pipeline.variables.source_application>&environment=<+pipeline.variables.environment>&type=Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers&selection=<+pipeline.variables.cosmos_access>'
-                    method: GET
-                    headers:
-                      - {key: x-functions-key, value: '<+secrets.getValue("account.Valley_Azure_Function_Picker_Key")>'}
-                    inputVariables: []
-                    assertion: '<+httpResponseCode> == 200 && <+json.object(httpResponseBody).items.size()> == 1 && <+json.object(httpResponseBody).items[0].value> == <+pipeline.variables.cosmos_access>'
-                    outputVariables: []
+                      - {name: Location, type: String, value: '<+json.object(httpResponseBody).location>'}
+                      - {name: Workspace, type: String, value: '<+json.object(httpResponseBody).workspaceId>'}
+                      - {name: Ingress, type: String, value: '<+json.object(httpResponseBody).network.ingressSubnetId>'}
+                      - {name: Egress, type: String, value: '<+json.object(httpResponseBody).network.egressSubnetId>'}
+                      - {name: Dns, type: String, value: '<+json.object(httpResponseBody).network.privateDnsZoneId>'}
         timeout: 10m
     - stage:
         name: Check for a previous request branch
@@ -269,7 +200,7 @@ pipeline:
                       application: <+pipeline.variables.application>
                       department: <+pipeline.variables.dept>
                       resource_group: <+pipeline.variables.resource_group>
-                      location: <+pipeline.stages.ValidateAzure.spec.execution.steps.FunctionApp.output.outputVariables.Location>
+                      location: <+pipeline.stages.ValidateAzure.spec.execution.steps.ValidateDependencies.output.outputVariables.Location>
                       owner: <+pipeline.variables.owner>
                       workload_type: <+pipeline.variables.workload_type>
                       source_application: <+pipeline.variables.source_application>
@@ -277,10 +208,10 @@ pipeline:
                       plan_sku: <+pipeline.variables.service_plan>
                       host_storage_id: <+pipeline.variables.host_storage>
                       insights_id: <+pipeline.variables.monitoring_profile>
-                      workspace_id: <+pipeline.stages.ValidateAzure.spec.execution.steps.Monitoring.output.outputVariables.Workspace>
-                      outbound_subnet_id: <+pipeline.stages.ValidateAzure.spec.execution.steps.Network.output.outputVariables.Egress>
-                      inbound_subnet_id: <+pipeline.stages.ValidateAzure.spec.execution.steps.Network.output.outputVariables.Ingress>
-                      private_dns_zone_id: <+pipeline.stages.ValidateAzure.spec.execution.steps.Network.output.outputVariables.Dns>
+                      workspace_id: <+pipeline.stages.ValidateAzure.spec.execution.steps.ValidateDependencies.output.outputVariables.Workspace>
+                      outbound_subnet_id: <+pipeline.stages.ValidateAzure.spec.execution.steps.ValidateDependencies.output.outputVariables.Egress>
+                      inbound_subnet_id: <+pipeline.stages.ValidateAzure.spec.execution.steps.ValidateDependencies.output.outputVariables.Ingress>
+                      private_dns_zone_id: <+pipeline.stages.ValidateAzure.spec.execution.steps.ValidateDependencies.output.outputVariables.Dns>
                       blob_access: <+pipeline.variables.blob_access>
                       cosmos_access: <+pipeline.variables.cosmos_access>
                     verbose: false
