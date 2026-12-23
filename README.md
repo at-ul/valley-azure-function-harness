@@ -20,7 +20,7 @@ The TFC workspace is VCS-connected to `at-ul/valley-azure-function-resources`, b
 - Terraform Cloud connector: `AHEAD_TFC`, using Harness Platform connectivity and the existing `ahead-tfc` secret.
 - Secrets: the native GitHub HTTP steps reference the existing Harness-managed OAuth credential backing `Valley_GitHub_At_Ul`. The Git Clone and Direct Push steps use the connector directly. Live inventory revalidation uses `account.Valley_Azure_Function_Picker_Key`. The IDP form uses the Harness Auth Token field to start the pipeline.
 - Backend Proxy route: `valley-azure-tag-inventory`, forwarding to the Function App with the key from Harness Secret Manager.
-- Approval group: project users, one approval, with the pipeline executor disallowed.
+- Approval group: project users, one approval, including the pipeline executor.
 
 ## Azure inventory Function
 

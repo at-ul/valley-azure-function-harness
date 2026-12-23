@@ -476,7 +476,7 @@ pipeline:
                     approvers:
                       userGroups: [_project_all_users]
                       minimumCount: 1
-                      disallowPipelineExecutor: true
+                      disallowPipelineExecutor: false
                     approverInputs: []
         timeout: 1d
     - stage:
