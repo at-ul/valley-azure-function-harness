@@ -312,16 +312,17 @@ pipeline:
                   type: Http
                   timeout: 1m
                   spec:
-                    url: 'https://api.github.com/repos/at-ul/valley-azure-function-resources/pulls?state=all&head=at-ul:idp/dev/<+pipeline.stages.RequestIdentity.spec.execution.steps.GenerateUUID.output.outputVariables.RequestId>&base=dev'
-                    method: GET
+                    url: https://api.github.com/graphql
+                    method: POST
                     headers:
                       - {key: Authorization, value: 'Bearer <+secrets.getValue("harnessoauthaccesstoken_github_1796866779571")>'}
                       - {key: Accept, value: application/vnd.github+json}
                     inputVariables: []
-                    assertion: '<+httpResponseCode> == 200 && <+json.object(httpResponseBody).size()> <= 1'
+                    assertion: '<+httpResponseCode> == 200 && <+json.object(httpResponseBody).data.repository.pullRequests.totalCount> >= 0 && <+json.object(httpResponseBody).data.repository.pullRequests.totalCount> <= 1'
                     outputVariables:
-                      - {name: Count, type: String, value: '<+json.object(httpResponseBody).size()>'}
-                      - {name: FirstPR, type: String, value: '<+json.object(httpResponseBody).size() == 1 ? json.object(httpResponseBody)[0].number : 0>'}
+                      - {name: Count, type: String, value: '<+json.object(httpResponseBody).data.repository.pullRequests.totalCount>'}
+                      - {name: FirstPR, type: String, value: '<+json.object(httpResponseBody).data.repository.pullRequests.totalCount == 1 ? json.object(httpResponseBody).data.repository.pullRequests.nodes[0].number : 0>'}
+                    requestBody: '{"query":"query($head:String!) { repository(owner:\"at-ul\",name:\"valley-azure-function-resources\") { pullRequests(first:1,headRefName:$head,baseRefName:\"dev\") { totalCount nodes { number } } } }","variables":{"head":"idp/dev/<+pipeline.stages.RequestIdentity.spec.execution.steps.GenerateUUID.output.outputVariables.RequestId>"}}'
               - step:
                   name: Open request pull request
                   identifier: OpenPullRequest
