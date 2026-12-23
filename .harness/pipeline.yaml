@@ -134,7 +134,10 @@ pipeline:
           cloneCodebase: false
           caching: {enabled: false, paths: []}
           platform: {os: Linux, arch: Amd64}
-          runtime: {type: Cloud, spec: {}}
+          runtime:
+            type: Cloud
+            spec:
+              size: small
           execution:
             steps:
               - step:
