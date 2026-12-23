@@ -261,9 +261,9 @@ pipeline:
                       organization: Ahead
                       workspace: ws-QGv7486XWB52gpvY
                       discardPendingRuns: false
-                      command: Apply
+                      planType: Apply
+                      exportTerraformPlanJson: false
                       variables: []
-                      overridePolicies: false
                       targets: []
         timeout: 50m
     - stage:
@@ -303,11 +303,4 @@ pipeline:
                     runType: Apply
                     spec:
                       provisionerIdentifier: valley_function_idp_dev
-                      connectorRef: AHEAD_TFC
-                      organization: Ahead
-                      workspace: ws-QGv7486XWB52gpvY
-                      discardPendingRuns: false
-                      variables: []
-                      overridePolicies: false
-                      targets: []
         timeout: 50m

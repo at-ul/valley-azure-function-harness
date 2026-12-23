@@ -7,7 +7,7 @@ This dev-only proof of concept takes a Harness IDP request, discovers existing a
 1. The form queries the Azure Function through Harness Backend Proxy for a tagged app, subscription, resource group, compatible Function App network pair, host storage, Application Insights, and optional Blob or Cosmos access.
 2. The pipeline revalidates the selected ARM resource IDs against the same live Function endpoint.
 3. Harness `CookieCutter` renders the request-specific Terraform file. `DirectPush` pushes it to `idp/dev/<request-id>`; the native Harness HTTP step opens and merges a pull request into `dev`.
-4. The native `TerraformCloudRun` Plan step runs workspace `Ahead/valley-functions-dev` with command `Apply`.
+4. The native `TerraformCloudRun` Plan step runs workspace `Ahead/valley-functions-dev` with `planType: Apply`.
 5. A native Harness Approval pauses the execution. Its message includes the Terraform Cloud run link.
 6. After approval, the native `TerraformCloudRun` Apply step uses the same project-scoped provisioner identifier to apply the approved plan.
 
