@@ -132,6 +132,9 @@ def discover(req: func.HttpRequest) -> func.HttpResponse:
     application = req.params.get("app") if "app" in required else None
     environment = req.params.get("environment") if "environment" in required else None
     resource_type = req.params.get("type") if "type" in required else None
+    selected_access = req.params.get("selection") if kind == "access" else None
+    if selected_access is not None and (not selected_access or len(selected_access) > 2048):
+        return response(400, {"error": "Invalid access selection"})
     start = time.perf_counter()
     try:
         token = credential.get_token("https://management.azure.com/.default").token
@@ -182,6 +185,8 @@ def discover(req: func.HttpRequest) -> func.HttpResponse:
                     {"value": f"{resource['id']}:read", "label": f"{resource['name']} (read)"},
                     {"value": f"{resource['id']}:write", "label": f"{resource['name']} (read/write)"},
                 ])
+            if selected_access is not None:
+                items = [item for item in items if item["value"] == selected_access]
         else:
             items = []
             for resource in sorted(matches, key=lambda resource: resource["id"]):

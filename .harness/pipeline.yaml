@@ -8,7 +8,10 @@ pipeline:
     - {name: environment, type: String, value: '<+input>.default(dev).allowedValues(dev)'}
     - {name: subscription_id, type: String, value: '<+input>'}
     - {name: resource_group, type: String, value: '<+input>'}
-    - {name: request_id, type: String, value: '<+pipeline.executionId>'}
+    - name: request_id
+      type: String
+      description: The execution UUID assigned by Harness IDP to the workflow submission.
+      value: '<+input>.regex(^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$)'
     - {name: application, type: String, value: '<+input>'}
     - {name: dept, type: String, value: '<+input>'}
     - {name: source_application, type: String, value: '<+input>'}
@@ -87,45 +90,69 @@ pipeline:
                     assertion: '<+httpResponseCode> == 200 && <+json.object(httpResponseBody).items.size()> == 1 && "<+json.object(httpResponseBody).items[0].value>" == "<+pipeline.variables.monitoring_profile>" && "<+json.object(httpResponseBody).items[0].value>".contains("<+pipeline.variables.subscription_id>") && <+json.object(httpResponseBody).items[0].workspaceId.matches(".+")>'
                     outputVariables:
                       - {name: Workspace, type: String, value: '<+json.object(httpResponseBody).items[0].workspaceId>'}
-        timeout: 5m
+              - step:
+                  name: Verify the selected Blob access grant
+                  identifier: BlobAccess
+                  type: Http
+                  timeout: 1m
+                  spec:
+                    url: 'https://valley-idp-tag-picker-8ae72343.azurewebsites.net/api/inventory/access?app=<+pipeline.variables.source_application>&environment=<+pipeline.variables.environment>&type=Microsoft.Storage/storageAccounts/blobServices/containers&selection=<+pipeline.variables.blob_access>'
+                    method: GET
+                    headers:
+                      - {key: x-functions-key, value: '<+secrets.getValue("account.Valley_Azure_Function_Picker_Key")>'}
+                    inputVariables: []
+                    assertion: '<+httpResponseCode> == 200 && <+json.object(httpResponseBody).items.size()> == 1 && <+json.object(httpResponseBody).items[0].value> == <+pipeline.variables.blob_access>'
+                    outputVariables: []
+              - step:
+                  name: Verify the selected Cosmos access grant
+                  identifier: CosmosAccess
+                  type: Http
+                  timeout: 1m
+                  spec:
+                    url: 'https://valley-idp-tag-picker-8ae72343.azurewebsites.net/api/inventory/access?app=<+pipeline.variables.source_application>&environment=<+pipeline.variables.environment>&type=Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers&selection=<+pipeline.variables.cosmos_access>'
+                    method: GET
+                    headers:
+                      - {key: x-functions-key, value: '<+secrets.getValue("account.Valley_Azure_Function_Picker_Key")>'}
+                    inputVariables: []
+                    assertion: '<+httpResponseCode> == 200 && <+json.object(httpResponseBody).items.size()> == 1 && <+json.object(httpResponseBody).items[0].value> == <+pipeline.variables.cosmos_access>'
+                    outputVariables: []
+        timeout: 10m
     - stage:
         name: Create request feature branch
         identifier: PrepareFeature
-        type: Custom
+        type: IDP
         spec:
+          cloneCodebase: false
+          caching: {enabled: false, paths: []}
+          platform: {os: Linux, arch: Amd64}
+          runtime:
+            type: Cloud
+            spec: {size: small}
           execution:
             steps:
               - step:
-                  name: Read dev branch head
-                  identifier: DevHead
-                  type: Http
-                  timeout: 1m
+                  name: Clone the dev branch
+                  identifier: CloneDev
+                  type: GitClone
+                  timeout: 5m
                   spec:
-                    url: https://api.github.com/repos/at-ul/valley-azure-function-resources/git/ref/heads/dev
-                    method: GET
-                    headers:
-                      - {key: Authorization, value: 'Bearer <+secrets.getValue("ValleyTfcGitHubToken")>'}
-                      - {key: Accept, value: application/vnd.github+json}
-                    inputVariables: []
-                    assertion: '<+httpResponseCode> == 200 && <+json.object(httpResponseBody).object.sha.matches("[a-f0-9]{40}")>'
-                    outputVariables:
-                      - {name: Sha, type: String, value: '<+json.object(httpResponseBody).object.sha>'}
+                    connectorRef: Valley_GitHub_At_Ul
+                    repoName: valley-azure-function-resources
+                    cloneDirectory: resources-src
+                    build: {type: branch, spec: {branch: dev}}
               - step:
                   name: Create the request branch
                   identifier: CreateBranch
-                  type: Http
-                  timeout: 1m
+                  type: DirectPush
+                  timeout: 5m
                   spec:
-                    url: https://api.github.com/repos/at-ul/valley-azure-function-resources/git/refs
-                    method: POST
-                    headers:
-                      - {key: Authorization, value: 'Bearer <+secrets.getValue("ValleyTfcGitHubToken")>'}
-                      - {key: Accept, value: application/vnd.github+json}
-                    inputVariables: []
-                    assertion: '<+httpResponseCode> == 201'
-                    outputVariables: []
-                    requestBody: '{"ref":"refs/heads/idp/dev/<+pipeline.variables.request_id>","sha":"<+pipeline.stages.PrepareFeature.spec.execution.steps.DevHead.output.outputVariables.Sha>"}'
-        timeout: 10m
+                    connectorType: Github
+                    connectorRef: Valley_GitHub_At_Ul
+                    organization: at-ul
+                    repository: valley-azure-function-resources
+                    codeDirectory: resources-src
+                    branch: 'idp/dev/<+pipeline.variables.request_id>'
+        timeout: 15m
     - stage:
         name: Generate request Terraform
         identifier: Generate
@@ -203,6 +230,7 @@ pipeline:
                     codeDirectory: resources-src
                     branch: 'idp/dev/<+pipeline.variables.request_id>'
         timeout: 30m
+    # HTTP steps use the existing Git connector's OAuth secret reference.
     - stage:
         name: Merge the request into dev
         identifier: MergeToDev
@@ -219,7 +247,7 @@ pipeline:
                     url: https://api.github.com/repos/at-ul/valley-azure-function-resources/pulls
                     method: POST
                     headers:
-                      - {key: Authorization, value: 'Bearer <+secrets.getValue("ValleyTfcGitHubToken")>'}
+                      - {key: Authorization, value: 'Bearer <+secrets.getValue("harnessoauthaccesstoken_github_1796866779571")>'}
                       - {key: Accept, value: application/vnd.github+json}
                     inputVariables: []
                     assertion: '<+httpResponseCode> == 201'
@@ -236,11 +264,12 @@ pipeline:
                     url: 'https://api.github.com/repos/at-ul/valley-azure-function-resources/pulls/<+pipeline.stages.MergeToDev.spec.execution.steps.OpenPullRequest.output.outputVariables.Number>/merge'
                     method: PUT
                     headers:
-                      - {key: Authorization, value: 'Bearer <+secrets.getValue("ValleyTfcGitHubToken")>'}
+                      - {key: Authorization, value: 'Bearer <+secrets.getValue("harnessoauthaccesstoken_github_1796866779571")>'}
                       - {key: Accept, value: application/vnd.github+json}
                     inputVariables: []
-                    assertion: '<+httpResponseCode> == 200 && <+json.object(httpResponseBody).merged> == true'
-                    outputVariables: []
+                    assertion: '<+httpResponseCode> == 200 && <+json.object(httpResponseBody).merged> == true && <+json.object(httpResponseBody).sha.matches("[0-9a-f]{40}")>'
+                    outputVariables:
+                      - {name: MergeSha, type: String, value: '<+json.object(httpResponseBody).sha>'}
                     requestBody: '{"sha":"<+pipeline.stages.MergeToDev.spec.execution.steps.OpenPullRequest.output.outputVariables.HeadSha>","merge_method":"merge"}'
         timeout: 10m
     - stage:
@@ -269,6 +298,43 @@ pipeline:
                       variables: []
                       targets: []
         timeout: 50m
+    - stage:
+        name: Verify the Terraform Cloud plan revision
+        identifier: VerifyPlanRevision
+        type: Custom
+        spec:
+          execution:
+            steps:
+              - step:
+                  name: Read the configuration version used by the plan
+                  identifier: ReadRun
+                  type: Http
+                  timeout: 2m
+                  spec:
+                    url: 'https://app.terraform.io/api/v2/runs/<+pipeline.stages.TfcPlan.spec.execution.steps.Plan.runData.runId>'
+                    method: GET
+                    headers:
+                      - {key: Authorization, value: 'Bearer <+secrets.getValue("ahead-tfc")>'}
+                      - {key: Accept, value: application/vnd.api+json}
+                    inputVariables: []
+                    assertion: '<+httpResponseCode> == 200 && "<+json.object(httpResponseBody).data.relationships.workspace.data.id>" == "ws-QGv7486XWB52gpvY"'
+                    outputVariables:
+                      - {name: ConfigurationVersion, type: String, value: '<+json.object(httpResponseBody).data.relationships["configuration-version"].data.id>'}
+              - step:
+                  name: Check the plan against the merged GitHub commit
+                  identifier: MatchCommit
+                  type: Http
+                  timeout: 2m
+                  spec:
+                    url: 'https://app.terraform.io/api/v2/configuration-versions/<+execution.steps.ReadRun.output.outputVariables.ConfigurationVersion>/ingress-attributes'
+                    method: GET
+                    headers:
+                      - {key: Authorization, value: 'Bearer <+secrets.getValue("ahead-tfc")>'}
+                      - {key: Accept, value: application/vnd.api+json}
+                    inputVariables: []
+                    assertion: '<+httpResponseCode> == 200 && "<+json.object(httpResponseBody).data.attributes["commit-sha"]>" == "<+pipeline.stages.MergeToDev.spec.execution.steps.MergePullRequest.output.outputVariables.MergeSha>"'
+                    outputVariables: []
+        timeout: 5m
     - stage:
         name: Harness approval
         identifier: Approval
