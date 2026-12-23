@@ -287,8 +287,8 @@ pipeline:
                             folderPath: terraform/tfc-dev
                       environmentVariables:
                         - name: TF_TOKEN_app_terraform_io
-                          type: Secret
-                          value: ahead-tfc
+                          type: String
+                          value: '<+secrets.getValue("ahead-tfc")>'
                       secretManagerRef: harnessSecretManager
                       skipStateStorage: true
                       exportTerraformPlanJson: false
