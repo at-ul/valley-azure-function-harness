@@ -37,35 +37,65 @@ spec:
         title: Existing Azure application
         description: The selected application determines the existing Azure resources available below.
         type: string
-        ui:field: SelectFieldFromApi
+        ui:field: CustomField
         ui:options:
-          path: 'proxy/valley-azure-tag-inventory/api/inventory/function-applications?environment={{ parameters.environment }}'
-          arraySelector: items
-          valueSelector: value
-          labelSelector: label
-          allowArbitraryValues: false
+          fieldType: dropdown
+          title: Existing Azure application
+          description: "The selected application determines the existing Azure resources available below."
+          placeholder: Select from live Azure results
+          dependsOn: [environment]
+          allowCustomValue: false
+          messages:
+            loading: Loading resources from Azure...
+            apiError: Could not load Azure resources. Try again.
+          apiOptions:
+            path: 'proxy/valley-azure-tag-inventory/api/inventory/function-applications?environment={{ parameters.environment }}'
+            method: GET
+            arraySelector: items
+            valueSelector: value
+            labelSelector: label
       subscription_id:
         title: Azure subscription
         description: Select the approved subscription for this Function App.
         type: string
-        ui:field: SelectFieldFromApi
+        ui:field: CustomField
         ui:options:
-          path: 'proxy/valley-azure-tag-inventory/api/inventory/subscriptions?app={{ parameters.source_application }}&environment={{ parameters.environment }}'
-          arraySelector: items
-          valueSelector: value
-          labelSelector: label
-          allowArbitraryValues: false
+          fieldType: dropdown
+          title: Azure subscription
+          description: "Select the approved subscription for this Function App."
+          placeholder: Select from live Azure results
+          dependsOn: [source_application, environment]
+          allowCustomValue: false
+          messages:
+            loading: Loading resources from Azure...
+            apiError: Could not load Azure resources. Try again.
+          apiOptions:
+            path: 'proxy/valley-azure-tag-inventory/api/inventory/subscriptions?app={{ parameters.source_application }}&environment={{ parameters.environment }}'
+            method: GET
+            arraySelector: items
+            valueSelector: value
+            labelSelector: label
       resource_group:
         title: Resource group
         description: Select the existing resource group for this Function App.
         type: string
-        ui:field: SelectFieldFromApi
+        ui:field: CustomField
         ui:options:
-          path: 'proxy/valley-azure-tag-inventory/api/inventory/resource-groups?app={{ parameters.source_application }}&environment={{ parameters.environment }}'
-          arraySelector: items
-          valueSelector: value
-          labelSelector: label
-          allowArbitraryValues: false
+          fieldType: dropdown
+          title: Resource group
+          description: "Select the existing resource group for this Function App."
+          placeholder: Select from live Azure results
+          dependsOn: [source_application, environment]
+          allowCustomValue: false
+          messages:
+            loading: Loading resources from Azure...
+            apiError: Could not load Azure resources. Try again.
+          apiOptions:
+            path: 'proxy/valley-azure-tag-inventory/api/inventory/resource-groups?app={{ parameters.source_application }}&environment={{ parameters.environment }}'
+            method: GET
+            arraySelector: items
+            valueSelector: value
+            labelSelector: label
       application:
         title: New Function App name
         description: 3–20 lowercase letters, digits or hyphens. The workflow adds
@@ -115,46 +145,86 @@ spec:
         title: Existing Function App network profile source
         description: Pick an existing Function App from the selected application and environment; its approved private endpoint and integration subnet are reused.
         type: string
-        ui:field: SelectFieldFromApi
+        ui:field: CustomField
         ui:options:
-          path: 'proxy/valley-azure-tag-inventory/api/inventory/resources?app={{ parameters.source_application }}&environment={{ parameters.environment }}&type=Microsoft.Web/sites'
-          arraySelector: items
-          valueSelector: value
-          labelSelector: label
-          allowArbitraryValues: false
+          fieldType: dropdown
+          title: Existing Function App network profile source
+          description: "Pick an existing Function App from the selected application and environment; its approved private endpoint and integration subnet are reused."
+          placeholder: Select from live Azure results
+          dependsOn: [source_application, environment]
+          allowCustomValue: false
+          messages:
+            loading: Loading resources from Azure...
+            apiError: Could not load Azure resources. Try again.
+          apiOptions:
+            path: 'proxy/valley-azure-tag-inventory/api/inventory/resources?app={{ parameters.source_application }}&environment={{ parameters.environment }}&type=Microsoft.Web/sites'
+            method: GET
+            arraySelector: items
+            valueSelector: value
+            labelSelector: label
       network_profile:
         title: Network profile
         type: string
         description: Private endpoint for ingress and a delegated App Service subnet for egress.
-        ui:field: SelectFieldFromApi
+        ui:field: CustomField
         ui:options:
-          path: 'proxy/valley-azure-tag-inventory/api/inventory/function-network?app={{ parameters.source_application }}&environment={{ parameters.environment }}&resource={{ parameters.network_target }}'
-          arraySelector: items
-          valueSelector: value
-          labelSelector: label
-          allowArbitraryValues: false
+          fieldType: dropdown
+          title: Network profile
+          description: "Private endpoint for ingress and a delegated App Service subnet for egress."
+          placeholder: Select from live Azure results
+          dependsOn: [source_application, environment, network_target]
+          allowCustomValue: false
+          messages:
+            loading: Loading resources from Azure...
+            apiError: Could not load Azure resources. Try again.
+          apiOptions:
+            path: 'proxy/valley-azure-tag-inventory/api/inventory/function-network?app={{ parameters.source_application }}&environment={{ parameters.environment }}&resource={{ parameters.network_target }}'
+            method: GET
+            arraySelector: items
+            valueSelector: value
+            labelSelector: label
       host_storage:
         title: Functions host storage account
         description: The Function App uses managed identity to connect to this existing account.
         type: string
-        ui:field: SelectFieldFromApi
+        ui:field: CustomField
         ui:options:
-          path: 'proxy/valley-azure-tag-inventory/api/inventory/resources?app={{ parameters.source_application }}&environment={{ parameters.environment }}&type=Microsoft.Storage/storageAccounts'
-          arraySelector: items
-          valueSelector: value
-          labelSelector: label
-          allowArbitraryValues: false
+          fieldType: dropdown
+          title: Functions host storage account
+          description: "The Function App uses managed identity to connect to this existing account."
+          placeholder: Select from live Azure results
+          dependsOn: [source_application, environment]
+          allowCustomValue: false
+          messages:
+            loading: Loading resources from Azure...
+            apiError: Could not load Azure resources. Try again.
+          apiOptions:
+            path: 'proxy/valley-azure-tag-inventory/api/inventory/resources?app={{ parameters.source_application }}&environment={{ parameters.environment }}&type=Microsoft.Storage/storageAccounts'
+            method: GET
+            arraySelector: items
+            valueSelector: value
+            labelSelector: label
       monitoring_profile:
         title: Monitoring profile
         description: Select the existing Application Insights instance and Log Analytics workspace.
         type: string
-        ui:field: SelectFieldFromApi
+        ui:field: CustomField
         ui:options:
-          path: 'proxy/valley-azure-tag-inventory/api/inventory/resources?app={{ parameters.source_application }}&environment={{ parameters.environment }}&type=Microsoft.Insights/components'
-          arraySelector: items
-          valueSelector: value
-          labelSelector: label
-          allowArbitraryValues: false
+          fieldType: dropdown
+          title: Monitoring profile
+          description: "Select the existing Application Insights instance and Log Analytics workspace."
+          placeholder: Select from live Azure results
+          dependsOn: [source_application, environment]
+          allowCustomValue: false
+          messages:
+            loading: Loading resources from Azure...
+            apiError: Could not load Azure resources. Try again.
+          apiOptions:
+            path: 'proxy/valley-azure-tag-inventory/api/inventory/resources?app={{ parameters.source_application }}&environment={{ parameters.environment }}&type=Microsoft.Insights/components'
+            method: GET
+            arraySelector: items
+            valueSelector: value
+            labelSelector: label
       workload_type:
         title: Primary trigger in your application code
         type: string
@@ -180,26 +250,46 @@ spec:
           identity.
         type: string
         default: none
-        ui:field: SelectFieldFromApi
+        ui:field: CustomField
         ui:options:
-          path: 'proxy/valley-azure-tag-inventory/api/inventory/access?app={{ parameters.source_application }}&environment={{ parameters.environment }}&type=Microsoft.Storage/storageAccounts/blobServices/containers'
-          arraySelector: items
-          valueSelector: value
-          labelSelector: label
-          allowArbitraryValues: false
+          fieldType: dropdown
+          title: Blob Storage container
+          description: "Optional application data access via the Function App managed identity."
+          placeholder: Select from live Azure results
+          dependsOn: [source_application, environment]
+          allowCustomValue: false
+          messages:
+            loading: Loading resources from Azure...
+            apiError: Could not load Azure resources. Try again.
+          apiOptions:
+            path: 'proxy/valley-azure-tag-inventory/api/inventory/access?app={{ parameters.source_application }}&environment={{ parameters.environment }}&type=Microsoft.Storage/storageAccounts/blobServices/containers'
+            method: GET
+            arraySelector: items
+            valueSelector: value
+            labelSelector: label
       cosmos_access:
         title: Cosmos DB for NoSQL container
         description: Optional application data access via the Function App managed
           identity.
         type: string
         default: none
-        ui:field: SelectFieldFromApi
+        ui:field: CustomField
         ui:options:
-          path: 'proxy/valley-azure-tag-inventory/api/inventory/access?app={{ parameters.source_application }}&environment={{ parameters.environment }}&type=Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers'
-          arraySelector: items
-          valueSelector: value
-          labelSelector: label
-          allowArbitraryValues: false
+          fieldType: dropdown
+          title: Cosmos DB for NoSQL container
+          description: "Optional application data access via the Function App managed identity."
+          placeholder: Select from live Azure results
+          dependsOn: [source_application, environment]
+          allowCustomValue: false
+          messages:
+            loading: Loading resources from Azure...
+            apiError: Could not load Azure resources. Try again.
+          apiOptions:
+            path: 'proxy/valley-azure-tag-inventory/api/inventory/access?app={{ parameters.source_application }}&environment={{ parameters.environment }}&type=Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers'
+            method: GET
+            arraySelector: items
+            valueSelector: value
+            labelSelector: label
   - title: Run the workflow
     type: object
     required:
