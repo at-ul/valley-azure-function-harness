@@ -40,6 +40,8 @@ spec:
         ui:field: CustomField
         ui:options:
           fieldType: dropdown
+          title: Existing Azure application
+          description: The selected application determines the existing Azure resources available below.
           placeholder: Select an application
           dependsOn:
           - environment
