@@ -698,32 +698,43 @@ pipeline:
   - stage:
       name: Wait for Terraform Cloud apply
       identifier: WaitApply
-      type: Custom
+      type: IDP
       timeout: 40m
       spec:
+        cloneCodebase: false
+        caching:
+          enabled: false
+          paths: []
+        platform:
+          os: Linux
+          arch: Amd64
+        runtime:
+          type: Cloud
+          spec:
+            size: small
         execution:
           steps:
           - step:
               name: Wait for the selected run to finish
               identifier: Wait
-              type: ShellScript
+              type: Run
               timeout: 35m
               spec:
                 shell: Bash
-                onDelegate: true
-                environmentVariables:
-                - name: RUN_ID
-                  type: String
-                  value: <+pipeline.stages.MergePlan.spec.execution.steps.FindRun.output.outputVariables.RunId>
-                - name: TFC_TOKEN
-                  type: String
-                  value: <+secrets.getValue("ahead-tfc")>
-                source:
-                  type: Inline
-                  spec:
-                    script: "set -euo pipefail\n[[ \"$RUN_ID\" =~ ^run-[A-Za-z0-9]+$ ]]\nfor attempt in $(seq 1 180); do\n  response=$(curl --fail --silent --show-error\
-                      \ -H \"Authorization: Bearer $TFC_TOKEN\" -H 'Accept: application/vnd.api+json' \"https://app.terraform.io/api/v2/runs/$RUN_ID\")\n  status=$(printf\
-                      \ '%s' \"$response\" | python3 -c 'import json,sys; print(json.load(sys.stdin)[\"data\"][\"attributes\"][\"status\"])')\n  case \"$status\"\
-                      \ in\n    applied) echo \"Terraform Cloud run $RUN_ID applied successfully\"; exit 0 ;;\n    errored|canceled|discarded|force_canceled) echo\
-                      \ \"Terraform Cloud run $RUN_ID ended: $status\" >&2; exit 1 ;;\n  esac\n  sleep 10\ndone\necho \"Timed out waiting for Terraform Cloud run\
-                      \ $RUN_ID\" >&2\nexit 1"
+                envVariables:
+                  RUN_ID: <+pipeline.stages.MergePlan.spec.execution.steps.FindRun.output.outputVariables.RunId>
+                  TFC_TOKEN: <+secrets.getValue("ahead-tfc")>
+                command: |
+                  set -euo pipefail
+                  [[ "$RUN_ID" =~ ^run-[A-Za-z0-9]+$ ]]
+                  for attempt in $(seq 1 180); do
+                    response=$(curl --fail --silent --show-error -H "Authorization: Bearer $TFC_TOKEN" -H 'Accept: application/vnd.api+json' "https://app.terraform.io/api/v2/runs/$RUN_ID")
+                    status=$(printf '%s' "$response" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["attributes"]["status"])')
+                    case "$status" in
+                      applied) echo "Terraform Cloud run $RUN_ID applied successfully"; exit 0 ;;
+                      errored|canceled|discarded|force_canceled) echo "Terraform Cloud run $RUN_ID ended: $status" >&2; exit 1 ;;
+                    esac
+                    sleep 10
+                  done
+                  echo "Timed out waiting for Terraform Cloud run $RUN_ID" >&2
+                  exit 1
