@@ -88,14 +88,11 @@ def function_network(matches, selected_id, token):
         if not endpoint or endpoint["type"].lower() != "microsoft.network/privateendpoints":
             continue
         endpoint_uri = quote(endpoint["id"], safe="/")
-        ingress = arm_get(
-            f"https://management.azure.com{endpoint_uri}?api-version=2024-05-01", token
-        )["properties"]["subnet"]["id"]
-        zone_groups = arm_get(
-            f"https://management.azure.com{endpoint_uri}/privateDnsZoneGroups"
-            "?api-version=2024-05-01",
-            token,
-        ).get("value", [])
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            endpoint_future = pool.submit(arm_get, f"https://management.azure.com{endpoint_uri}?api-version=2024-05-01", token)
+            dns_future = pool.submit(arm_get, f"https://management.azure.com{endpoint_uri}/privateDnsZoneGroups?api-version=2024-05-01", token)
+            ingress = endpoint_future.result()["properties"]["subnet"]["id"]
+            zone_groups = dns_future.result().get("value", [])
         zone_ids = sorted({
             zone["properties"]["privateDnsZoneId"]
             for group in zone_groups
