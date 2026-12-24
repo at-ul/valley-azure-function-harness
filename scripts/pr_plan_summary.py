@@ -92,6 +92,16 @@ def fetch_summary(pr, sha, github_token, tfc_token):
     return f"PR #{pr} | commit {sha} | HCP run {run_id}\n" + summarize(plan)
 
 
+def compact_summary(result):
+    header, summary = result.split("\n", 1)
+    # Harness's Run-step output capture truncates values at whitespace.
+    # Use a visible separator so the complete summary survives the handoff.
+    compact = re.sub(r"\s+", "·", header + " | " + " | ".join(summary.splitlines()))
+    if len(compact) > 12000:
+        raise ValueError("Plan summary exceeds the approval display limit")
+    return {"summary": compact, "fingerprint": hashlib.sha256(summary.encode()).hexdigest()}
+
+
 def main():
     try:
         pr = int(os.environ["PR_NUMBER"])
@@ -107,13 +117,7 @@ def main():
                 if str(exc) != "HCP status is missing or is not successful" or time.monotonic() >= deadline:
                     raise
                 time.sleep(10)
-        header, summary = result.split("\n", 1)
-        compact = " | ".join(summary.splitlines())
-        if len(compact) > 12000:
-            raise ValueError("Plan summary exceeds the approval display limit")
-        output = {"summary": header + " | " + compact,
-                  "fingerprint": hashlib.sha256(summary.encode()).hexdigest()}
-        print(json.dumps(output, separators=(",", ":")))
+        print(json.dumps(compact_summary(result), separators=(",", ":")))
     except (KeyError, ValueError, TypeError, HTTPError, OSError):
         print("Unable to verify and summarize the exact PR plan; approval must not proceed.", file=sys.stderr)
         return 1
