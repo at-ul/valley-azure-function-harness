@@ -41,7 +41,7 @@ spec:
         ui:options:
           fieldType: dropdown
           title: Existing Azure application
-          description: "The selected application determines the existing Azure resources available below."
+          description: "The selected application determines the existing Azure resources available below. A spinner appears while Azure results load."
           placeholder: Select from live Azure results
           dependsOn: [environment]
           allowCustomValue: false
@@ -62,7 +62,7 @@ spec:
         ui:options:
           fieldType: dropdown
           title: Azure subscription
-          description: "Select the approved subscription for this Function App."
+          description: "Select the approved subscription for this Function App. A spinner appears while Azure results load."
           placeholder: Select from live Azure results
           dependsOn: [source_application, environment]
           allowCustomValue: false
@@ -83,7 +83,7 @@ spec:
         ui:options:
           fieldType: dropdown
           title: Resource group
-          description: "Select the existing resource group for this Function App."
+          description: "Select the existing resource group for this Function App. A spinner appears while Azure results load."
           placeholder: Select from live Azure results
           dependsOn: [source_application, environment]
           allowCustomValue: false
@@ -149,7 +149,7 @@ spec:
         ui:options:
           fieldType: dropdown
           title: Existing Function App network profile source
-          description: "Pick an existing Function App from the selected application and environment; its approved private endpoint and integration subnet are reused."
+          description: "Pick an existing Function App from the selected application and environment; its approved private endpoint and integration subnet are reused. A spinner appears while Azure results load."
           placeholder: Select from live Azure results
           dependsOn: [source_application, environment]
           allowCustomValue: false
@@ -170,7 +170,7 @@ spec:
         ui:options:
           fieldType: dropdown
           title: Network profile
-          description: "Private endpoint for ingress and a delegated App Service subnet for egress."
+          description: "Private endpoint for ingress and a delegated App Service subnet for egress. A spinner appears while Azure results load."
           placeholder: Select from live Azure results
           dependsOn: [source_application, environment, network_target]
           allowCustomValue: false
@@ -191,7 +191,7 @@ spec:
         ui:options:
           fieldType: dropdown
           title: Functions host storage account
-          description: "The Function App uses managed identity to connect to this existing account."
+          description: "The Function App uses managed identity to connect to this existing account. A spinner appears while Azure results load."
           placeholder: Select from live Azure results
           dependsOn: [source_application, environment]
           allowCustomValue: false
@@ -212,7 +212,7 @@ spec:
         ui:options:
           fieldType: dropdown
           title: Monitoring profile
-          description: "Select the existing Application Insights instance and Log Analytics workspace."
+          description: "Select the existing Application Insights instance and Log Analytics workspace. A spinner appears while Azure results load."
           placeholder: Select from live Azure results
           dependsOn: [source_application, environment]
           allowCustomValue: false
@@ -254,7 +254,7 @@ spec:
         ui:options:
           fieldType: dropdown
           title: Blob Storage container
-          description: "Optional application data access via the Function App managed identity."
+          description: "Optional application data access via the Function App managed identity. A spinner appears while Azure results load."
           placeholder: Select from live Azure results
           dependsOn: [source_application, environment]
           allowCustomValue: false
@@ -277,7 +277,7 @@ spec:
         ui:options:
           fieldType: dropdown
           title: Cosmos DB for NoSQL container
-          description: "Optional application data access via the Function App managed identity."
+          description: "Optional application data access via the Function App managed identity. A spinner appears while Azure results load."
           placeholder: Select from live Azure results
           dependsOn: [source_application, environment]
           allowCustomValue: false
