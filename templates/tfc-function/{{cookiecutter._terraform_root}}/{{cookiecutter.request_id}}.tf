@@ -51,7 +51,7 @@ module "app_{{ request_label }}" {
     environment        = "dev"
     managed-by         = "harness-idp"
     owner              = {{ hcl(cookiecutter.owner | trim) }}
-    request-id         = {{ hcl(cookiecutter.request_id) }}
+    request-id         = {{ hcl(cookiecutter.parent_request_id | default(cookiecutter.request_id)) }}
     source-application = {{ hcl(cookiecutter.source_application) }}
     workload-type      = {{ hcl(cookiecutter.workload_type) }}
   }
