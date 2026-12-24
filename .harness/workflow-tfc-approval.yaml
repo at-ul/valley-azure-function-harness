@@ -130,6 +130,14 @@ spec:
           fieldType: dropdown
           placeholder: Choose a group from context
           contextKey: picker_probe_groups
+      probe_templated_dropdown:
+        title: Experimental templated group options
+        type: string
+        ui:field: CustomField
+        ui:options:
+          fieldType: dropdown
+          placeholder: Choose templated groups
+          options: '${{formContext.picker_probe_groups}}'
       application:
         title: New Function App name
         description: 3–20 lowercase letters, digits or hyphens. The workflow adds
