@@ -3,6 +3,7 @@ import logging
 import os
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 
@@ -40,7 +41,8 @@ def arm_get(url, token):
 
 
 def inventory(token):
-    for group in resource_groups:
+    def read_group(group):
+        found = []
         url = (
             f"https://management.azure.com/subscriptions/{quote(subscription, safe='')}"
             f"/resourceGroups/{quote(group, safe='')}/resources"
@@ -51,8 +53,15 @@ def inventory(token):
             for resource in page["value"]:
                 tags = resource.get("tags") or {}
                 if tags.get("app") and tags.get("environment"):
-                    yield resource
+                    found.append(resource)
             url = page.get("nextLink")
+        return found
+
+    # Each group is independent. Bound fan-out while preserving group order,
+    # pagination, and failure behavior; every request still reads live ARM data.
+    with ThreadPoolExecutor(max_workers=min(len(resource_groups), 4)) as pool:
+        for resources in pool.map(read_group, resource_groups):
+            yield from resources
 
 
 def function_network(matches, selected_id, token):
@@ -232,9 +241,12 @@ def discover(req: func.HttpRequest) -> func.HttpResponse:
                 resource for resource in matches
                 if resource["type"].lower() == "microsoft.web/sites"
             ]
-            for site in sites:
-                if function_network(matches, site["id"], token):
-                    apps.add(site["tags"]["app"])
+            if sites:
+                with ThreadPoolExecutor(max_workers=min(len(sites), 4)) as pool:
+                    networks = pool.map(lambda site: function_network(matches, site["id"], token), sites)
+                    for site, network in zip(sites, networks):
+                        if network:
+                            apps.add(site["tags"]["app"])
             items = options(apps)
         elif kind == "environments":
             items = options(resource["tags"]["environment"] for resource in matches)
