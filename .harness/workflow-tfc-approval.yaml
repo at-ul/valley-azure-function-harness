@@ -37,13 +37,21 @@ spec:
         title: Existing Azure application
         description: The selected application determines the existing Azure resources available below.
         type: string
-        ui:field: SelectFieldFromApi
+        ui:field: CustomField
         ui:options:
-          path: 'proxy/valley-azure-tag-inventory/api/inventory/function-applications?environment={{ parameters.environment }}'
-          arraySelector: items
-          valueSelector: value
-          labelSelector: label
-          allowArbitraryValues: false
+          fieldType: dropdown
+          placeholder: Select an application
+          dependsOn:
+          - environment
+          messages:
+            loading: Loading applications from Azure...
+            apiError: Could not load applications from Azure. Try again.
+          apiOptions:
+            path: 'proxy/valley-azure-tag-inventory/api/inventory/function-applications?environment={{ parameters.environment }}'
+            method: GET
+            arraySelector: items
+            valueSelector: value
+            labelSelector: label
       subscription_id:
         title: Azure subscription
         description: Select the approved subscription for this Function App.
