@@ -26,7 +26,7 @@ spec:
     properties:
       environment:
         title: Environment
-        description: Development only. The app and its existing network resources are discovered live from Azure.
+        description: Development only. The Azure inventory snapshot refreshes on demand after 30 seconds; selections are checked live before provisioning.
         type: string
         enum:
         - dev

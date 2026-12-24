@@ -2,7 +2,9 @@ import json
 import logging
 import os
 import re
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 
@@ -19,6 +21,14 @@ resource_groups = tuple(dict.fromkeys(
 ))
 if not resource_groups:
     raise ValueError("Configure at least one inventory resource group")
+
+# A process-local snapshot is shared only for the configured subscription and
+# resource groups. Validation bypasses it. A lock prevents simultaneous
+# dropdown requests from each performing the same ARM enumeration.
+INVENTORY_SNAPSHOT_SECONDS = 30
+_inventory_lock = threading.Lock()
+_inventory_snapshot = None
+_inventory_expires = 0.0
 
 
 def response(status, payload):
@@ -39,8 +49,9 @@ def arm_get(url, token):
         return json.load(result)
 
 
-def inventory(token):
-    for group in resource_groups:
+def _inventory_live(token):
+    def read_group(group):
+        found = []
         url = (
             f"https://management.azure.com/subscriptions/{quote(subscription, safe='')}"
             f"/resourceGroups/{quote(group, safe='')}/resources"
@@ -51,8 +62,32 @@ def inventory(token):
             for resource in page["value"]:
                 tags = resource.get("tags") or {}
                 if tags.get("app") and tags.get("environment"):
-                    yield resource
+                    found.append(resource)
             url = page.get("nextLink")
+        return found
+
+    # Each group is independent. Bound fan-out and preserve pagination.
+    with ThreadPoolExecutor(max_workers=min(len(resource_groups), 4)) as pool:
+        for resources in pool.map(read_group, resource_groups):
+            yield from resources
+
+
+def inventory(token, *, fresh=False):
+    global _inventory_snapshot, _inventory_expires
+    if fresh:
+        return tuple(_inventory_live(token))
+
+    with _inventory_lock:
+        if _inventory_snapshot is not None and time.monotonic() < _inventory_expires:
+            return _inventory_snapshot
+        # Calculate expiry from before the first ARM read, so a slow refresh
+        # cannot extend the age of the oldest entries. Never serve stale data
+        # when a refresh fails.
+        started = time.monotonic()
+        snapshot = tuple(_inventory_live(token))
+        _inventory_snapshot = snapshot
+        _inventory_expires = started + INVENTORY_SNAPSHOT_SECONDS
+        return snapshot
 
 
 def function_network(matches, selected_id, token):
@@ -79,14 +114,11 @@ def function_network(matches, selected_id, token):
         if not endpoint or endpoint["type"].lower() != "microsoft.network/privateendpoints":
             continue
         endpoint_uri = quote(endpoint["id"], safe="/")
-        ingress = arm_get(
-            f"https://management.azure.com{endpoint_uri}?api-version=2024-05-01", token
-        )["properties"]["subnet"]["id"]
-        zone_groups = arm_get(
-            f"https://management.azure.com{endpoint_uri}/privateDnsZoneGroups"
-            "?api-version=2024-05-01",
-            token,
-        ).get("value", [])
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            endpoint_future = pool.submit(arm_get, f"https://management.azure.com{endpoint_uri}?api-version=2024-05-01", token)
+            dns_future = pool.submit(arm_get, f"https://management.azure.com{endpoint_uri}/privateDnsZoneGroups?api-version=2024-05-01", token)
+            ingress = endpoint_future.result()["properties"]["subnet"]["id"]
+            zone_groups = dns_future.result().get("value", [])
         zone_ids = sorted({
             zone["properties"]["privateDnsZoneId"]
             for group in zone_groups
@@ -142,7 +174,7 @@ def validate_function_request(req: func.HttpRequest) -> func.HttpResponse:
     try:
         token = credential.get_token("https://management.azure.com/.default").token
         matches = [
-            resource for resource in inventory(token)
+            resource for resource in inventory(token, fresh=True)
             if resource["tags"]["app"] == request["app"]
             and resource["tags"]["environment"] == request["environment"]
         ]
@@ -232,9 +264,12 @@ def discover(req: func.HttpRequest) -> func.HttpResponse:
                 resource for resource in matches
                 if resource["type"].lower() == "microsoft.web/sites"
             ]
-            for site in sites:
-                if function_network(matches, site["id"], token):
-                    apps.add(site["tags"]["app"])
+            if sites:
+                with ThreadPoolExecutor(max_workers=min(len(sites), 4)) as pool:
+                    networks = pool.map(lambda site: function_network(matches, site["id"], token), sites)
+                    for site, network in zip(sites, networks):
+                        if network:
+                            apps.add(site["tags"]["app"])
             items = options(apps)
         elif kind == "environments":
             items = options(resource["tags"]["environment"] for resource in matches)
