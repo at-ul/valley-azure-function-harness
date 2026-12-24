@@ -66,6 +66,70 @@ spec:
           valueSelector: value
           labelSelector: label
           allowArbitraryValues: false
+      probe_site:
+        title: Experimental live Function App selection
+        type: string
+        ui:field: CustomField
+        ui:options:
+          fieldType: dropdown
+          title: Experimental live Function App selection
+          placeholder: Select a Function App for the context test
+          dependsOn: [source_application, environment]
+          messages:
+            loading: Loading live Function Apps from Azure...
+            apiError: Could not load Function Apps from Azure.
+          apiOptions:
+            path: 'proxy/valley-azure-tag-inventory/api/inventory/resources?app={{ parameters.source_application }}&environment={{ parameters.environment }}&type=Microsoft.Web/sites'
+            method: GET
+            arraySelector: items
+            valueSelector: value
+            labelSelector: label
+          setContextData:
+            picker_probe_group: resourceGroup
+            picker_probe_location: location
+      probe_group:
+        title: Resource group from selected Function App
+        type: string
+        ui:field: ContextViewer
+        ui:readonly: true
+        ui:options:
+          getContextData: ${{formContext.picker_probe_group}}
+      probe_location:
+        title: Location from selected Function App
+        type: string
+        ui:field: ContextViewer
+        ui:readonly: true
+        ui:options:
+          getContextData: ${{formContext.picker_probe_location}}
+      probe_load_groups:
+        title: Load live resource-group options for context test
+        type: string
+        ui:field: CustomField
+        ui:options:
+          fieldType: button
+          buttonText: Load resource groups for context test
+          apiAction:
+            path: 'proxy/valley-azure-tag-inventory/api/inventory/resource-groups?app={{ parameters.source_application }}&environment={{ parameters.environment }}'
+            method: GET
+          setContextData:
+            picker_probe_groups: items
+      probe_group_options:
+        title: Resource-group options from context
+        type: string
+        ui:field: CustomField
+        ui:options:
+          fieldType: json
+          language: json
+          contextKey: picker_probe_groups
+          readOnly: true
+      probe_group_dropdown:
+        title: Experimental group dropdown from form context
+        type: string
+        ui:field: CustomField
+        ui:options:
+          fieldType: dropdown
+          placeholder: Choose a group from context
+          contextKey: picker_probe_groups
       application:
         title: New Function App name
         description: 3–20 lowercase letters, digits or hyphens. The workflow adds
