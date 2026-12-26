@@ -9,7 +9,6 @@ import os
 import re
 import sys
 import time
-import hashlib
 from urllib.error import HTTPError
 from urllib.parse import urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
@@ -99,7 +98,7 @@ def compact_summary(result):
     compact = re.sub(r"\s+", "·", header + " | " + " | ".join(summary.splitlines()))
     if len(compact) > 12000:
         raise ValueError("Plan summary exceeds the approval display limit")
-    return {"summary": compact, "fingerprint": hashlib.sha256(summary.encode()).hexdigest()}
+    return compact
 
 
 def main():
@@ -117,7 +116,7 @@ def main():
                 if str(exc) != "HCP status is missing or is not successful" or time.monotonic() >= deadline:
                     raise
                 time.sleep(10)
-        print(json.dumps(compact_summary(result), separators=(",", ":")))
+        print(compact_summary(result))
     except (KeyError, ValueError, TypeError, HTTPError, OSError):
         print("Unable to verify and summarize the exact PR plan; approval must not proceed.", file=sys.stderr)
         return 1

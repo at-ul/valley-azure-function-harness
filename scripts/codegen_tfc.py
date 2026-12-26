@@ -2,6 +2,7 @@
 """Render approved resource templates from a validated IDP request."""
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import uuid
@@ -66,11 +67,23 @@ def generate(request):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--input", required=True, type=Path)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--input", type=Path)
+    source.add_argument("--function-from-env", action="store_true")
     parser.add_argument("--output-dir", required=True, type=Path)
     args = parser.parse_args()
     try:
-        request = json.loads(args.input.read_text())
+        if args.function_from_env:
+            request = {
+                "request_id": os.environ["REQUEST_ID"],
+                "environment": "dev",
+                "resources": [{
+                    "type": "azure_function",
+                    "inputs": {field: os.environ[field.upper()] for field in FUNCTION_FIELDS},
+                }],
+            }
+        else:
+            request = json.loads(args.input.read_text())
         generated = generate(request)
         args.output_dir.mkdir(parents=True, exist_ok=True)
         target = args.output_dir / (request["request_id"] + ".tf")
@@ -78,7 +91,7 @@ def main():
             raise ValueError("Request file already exists with different contents")
         target.write_text(generated)
         print(f"Generated {target.name} for {len(request['resources'])} resource(s)")
-    except (OSError, ValueError, TypeError) as exc:
+    except (KeyError, OSError, ValueError, TypeError) as exc:
         parser.exit(1, f"Request rejected: {exc}\n")
 
 

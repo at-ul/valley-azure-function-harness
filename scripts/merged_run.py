@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Read and report the terminal result of the exact dev merge's VCS run."""
-import json
 import os
 import re
 import sys
@@ -66,8 +65,7 @@ def main():
                     if status == "planned_and_finished" and run["attributes"].get("has-changes") is not False:
                         raise ValueError(f"Plan finished without an apply: {run_url}")
                     summary = summarize(read_plan(run_id, token))
-                    print(json.dumps({"run_id": run_id, "status": status,
-                                      "url": run_url, "summary": summary}))
+                    print(run_url, status, summary, sep="\n")
                     return 0
             time.sleep(10)
         raise TimeoutError(f"Timed out waiting for the HCP Terraform result for {run_id or commit}")

@@ -277,31 +277,11 @@ pipeline:
                   PRIVATE_DNS_ZONE_ID: <+pipeline.stages.ValidateAzure.spec.execution.steps.ValidateDependencies.output.outputVariables.Dns>
                   BLOB_ACCESS: <+pipeline.variables.blob_access>
                   COSMOS_ACCESS: <+pipeline.variables.cosmos_access>
-                command: 'set -euo pipefail
-
-                  umask 077
-
+                command: |
+                  set -euo pipefail
                   python3 -m venv /tmp/idp-codegen-venv
-
                   /tmp/idp-codegen-venv/bin/pip -q install -r harness-src/requirements.txt
-
-                  python3 - <<''PYCODE''
-
-                  import json, os
-
-                  names = (''application department resource_group location owner workload_type source_application os_type plan_sku host_storage_id insights_id workspace_id
-                  outbound_subnet_id inbound_subnet_id private_dns_zone_id blob_access cosmos_access'').split()
-
-                  request = {''request_id'': os.environ[''REQUEST_ID''], ''environment'': ''dev'', ''resources'': [{''type'':''azure_function'',''inputs'': {n:os.environ[n.upper()]
-                  for n in names}}]}
-
-                  with open(''/tmp/idp-request.json'',''w'') as f: json.dump(request, f)
-
-                  PYCODE
-
-                  /tmp/idp-codegen-venv/bin/python harness-src/scripts/codegen_tfc.py --input /tmp/idp-request.json --output-dir resources-src/terraform/tfc-dev
-
-                  rm -f /tmp/idp-request.json'
+                  /tmp/idp-codegen-venv/bin/python harness-src/scripts/codegen_tfc.py --function-from-env --output-dir resources-src/terraform/tfc-dev
           - step:
               name: Push only the request Terraform file
               identifier: Push
@@ -372,9 +352,6 @@ pipeline:
                 - name: Number
                   type: String
                   value: <+json.object(httpResponseBody).number>
-                - name: HeadSha
-                  type: String
-                  value: <+json.object(httpResponseBody).head.sha>
                 requestBody: '{"title":"<+pipeline.stages.RequestIdentity.spec.execution.steps.GenerateUUID.output.outputVariables.RequestId> Azure Function","head":"idp/dev/<+pipeline.stages.RequestIdentity.spec.execution.steps.GenerateUUID.output.outputVariables.RequestId>","base":"dev","body":"Harness
                   IDP request <+pipeline.stages.RequestIdentity.spec.execution.steps.GenerateUUID.output.outputVariables.RequestId>."}'
           - step:
@@ -395,9 +372,6 @@ pipeline:
                 assertion: <+httpResponseCode> == 200 && "<+json.object(httpResponseBody).state>" == "open" && "<+json.object(httpResponseBody).base.ref>" == "dev"
                   && <+json.object(httpResponseBody).head.sha.matches("[0-9a-f]{40}")>
                 outputVariables:
-                - name: Merged
-                  type: String
-                  value: <+json.object(httpResponseBody).merged>
                 - name: HeadSha
                   type: String
                   value: <+json.object(httpResponseBody).head.sha>
@@ -484,26 +458,17 @@ pipeline:
                   PR_SHA: <+pipeline.stages.RequestPR.spec.execution.steps.ReadPullRequest.output.outputVariables.HeadSha>
                   GITHUB_TOKEN: <+secrets.getValue("harnessoauthaccesstoken_github_1796866779571")>
                   TFC_TOKEN: <+secrets.getValue("ahead-tfc")>
-                command: 'set -euo pipefail
-
-                  umask 077
-
-                  python3 harness-src/scripts/pr_plan_summary.py > /tmp/plan-summary.json
-
-                  export PlanSummary="$(python3 -c ''import json; print(json.load(open("/tmp/plan-summary.json"))["summary"])'')"
-
-                  export PlanFingerprint="$(python3 -c ''import json; print(json.load(open("/tmp/plan-summary.json"))["fingerprint"])'')"
-
-                  rm -f /tmp/plan-summary.json
-
-                  printf ''%s\n'' "$PlanSummary"'
+                command: |
+                  set -euo pipefail
+                  PlanSummary="$(python3 harness-src/scripts/pr_plan_summary.py)"
+                  export PlanSummary
+                  printf '%s\n' "$PlanSummary"
                 outputVariables:
                 - name: PlanSummary
-                - name: PlanFingerprint
   - stage:
       name: Harness approval
       identifier: Approval
-      type: Custom
+      type: Approval
       spec:
         execution:
           steps:
@@ -565,9 +530,6 @@ pipeline:
                 assertion: <+httpResponseCode> == 200 && "<+json.object(httpResponseBody).state>" == "open" && "<+json.object(httpResponseBody).head.sha>" == "<+pipeline.stages.RequestPR.spec.execution.steps.ReadPullRequest.output.outputVariables.HeadSha>"
                   && "<+json.object(httpResponseBody).base.sha>" == "<+pipeline.stages.RequestPR.spec.execution.steps.Compare.output.outputVariables.BaseSha>"
                 outputVariables:
-                - name: Merged
-                  type: String
-                  value: <+json.object(httpResponseBody).merged>
                 - name: HeadSha
                   type: String
                   value: <+json.object(httpResponseBody).head.sha>
@@ -594,9 +556,6 @@ pipeline:
               identifier: MergePullRequest
               type: Http
               timeout: 1m
-              when:
-                stageStatus: Success
-                condition: <+execution.steps.ReadPullRequest.output.outputVariables.Merged> != "true"
               spec:
                 url: https://api.github.com/repos/at-ul/valley-azure-function-resources/pulls/<+execution.steps.ReadPullRequest.output.outputVariables.Number>/merge
                 method: PUT
@@ -612,25 +571,6 @@ pipeline:
                   type: String
                   value: <+json.object(httpResponseBody).sha>
                 requestBody: '{"sha":"<+execution.steps.ReadPullRequest.output.outputVariables.HeadSha>","merge_method":"merge"}'
-          - step:
-              name: Verify the pull request is merged
-              identifier: ConfirmMerge
-              type: Http
-              timeout: 1m
-              spec:
-                url: https://api.github.com/repos/at-ul/valley-azure-function-resources/pulls/<+execution.steps.ReadPullRequest.output.outputVariables.Number>
-                method: GET
-                headers:
-                - key: Authorization
-                  value: Bearer <+secrets.getValue("harnessoauthaccesstoken_github_1796866779571")>
-                - key: Accept
-                  value: application/vnd.github+json
-                inputVariables: []
-                assertion: <+httpResponseCode> == 200 && <+json.object(httpResponseBody).merged> == true && <+json.object(httpResponseBody).merge_commit_sha.matches("[0-9a-f]{40}")>
-                outputVariables:
-                - name: MergeSha
-                  type: String
-                  value: <+json.object(httpResponseBody).merge_commit_sha>
       timeout: 10m
       when:
         pipelineStatus: Success
@@ -674,21 +614,6 @@ pipeline:
               spec:
                 shell: Bash
                 envVariables:
-                  MERGE_SHA: <+pipeline.stages.MergeApproved.spec.execution.steps.ConfirmMerge.output.outputVariables.MergeSha>
+                  MERGE_SHA: <+pipeline.stages.MergeApproved.spec.execution.steps.MergePullRequest.output.outputVariables.MergeSha>
                   TFC_TOKEN: <+secrets.getValue("ahead-tfc")>
-                command: 'set -euo pipefail
-
-                  umask 077
-
-                  python3 harness-src/scripts/merged_run.py > /tmp/merged-run.json
-
-                  export RunId="$(python3 -c ''import json; print(json.load(open("/tmp/merged-run.json"))["run_id"])'')"
-
-                  export RunStatus="$(python3 -c ''import json; print(json.load(open("/tmp/merged-run.json"))["status"])'')"
-
-                  python3 -c ''import json; d=json.load(open("/tmp/merged-run.json")); print(d["url"], d["status"], d["summary"], sep="\n")''
-
-                  rm -f /tmp/merged-run.json'
-                outputVariables:
-                - name: RunId
-                - name: RunStatus
+                command: python3 harness-src/scripts/merged_run.py
