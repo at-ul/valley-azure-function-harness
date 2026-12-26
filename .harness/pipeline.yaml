@@ -237,7 +237,7 @@ pipeline:
                 build:
                   type: branch
                   spec:
-                    branch: fix/vcs-approved-run
+                    branch: fix/vcs-only-apply
           - step:
               name: Clone the request branch
               identifier: CloneResources
@@ -471,7 +471,7 @@ pipeline:
                 build:
                   type: branch
                   spec:
-                    branch: fix/vcs-approved-run
+                    branch: fix/vcs-only-apply
           - step:
               name: Read the exact speculative PR plan
               identifier: Summary
@@ -514,7 +514,7 @@ pipeline:
               timeout: 1d
               spec:
                 approvalMessage: 'Review the exact speculative PR plan: <+pipeline.stages.PRPlan.spec.execution.steps.Summary.output.outputVariables.PlanSummary>.
-                  Approval allows the PR to merge to dev and its merge-triggered TFC run to apply.'
+                  Approval allows the PR to merge to dev and HCP Terraform to plan and apply the resulting dev commit.'
                 includePipelineExecutionHistory: true
                 approvers:
                   userGroups:
@@ -530,6 +530,24 @@ pipeline:
       spec:
         execution:
           steps:
+          - step:
+              name: Check HCP Terraform VCS auto-apply configuration
+              identifier: CheckVCS
+              type: Http
+              timeout: 2m
+              spec:
+                url: https://app.terraform.io/api/v2/workspaces/ws-QGv7486XWB52gpvY
+                method: GET
+                headers:
+                - key: Authorization
+                  value: Bearer <+secrets.getValue("ahead-tfc")>
+                - key: Accept
+                  value: application/vnd.api+json
+                assertion: >-
+                  <+httpResponseCode> == 200 &&
+                  <+json.object(httpResponseBody).data.attributes.get("auto-apply")> == true &&
+                  "<+json.object(httpResponseBody).data.attributes.get("vcs-repo").branch>" == "dev" &&
+                  "<+json.object(httpResponseBody).data.attributes.get("vcs-repo").identifier>" == "at-ul/valley-azure-function-resources"
           - step:
               name: Read the request pull request
               identifier: ReadPullRequest
@@ -617,7 +635,7 @@ pipeline:
       when:
         pipelineStatus: Success
   - stage:
-      name: Verify the merge-triggered plan
+      name: Report the HCP Terraform deployment
       identifier: MergePlan
       type: IDP
       timeout: 40m
@@ -647,9 +665,9 @@ pipeline:
                 build:
                   type: branch
                   spec:
-                    branch: fix/vcs-approved-run
+                    branch: fix/vcs-only-apply
           - step:
-              name: Find and verify the merge-triggered TFC plan
+              name: Track the GitHub-triggered HCP run
               identifier: FindRun
               type: Run
               timeout: 35m
@@ -657,7 +675,6 @@ pipeline:
                 shell: Bash
                 envVariables:
                   MERGE_SHA: <+pipeline.stages.MergeApproved.spec.execution.steps.ConfirmMerge.output.outputVariables.MergeSha>
-                  APPROVED_FINGERPRINT: <+pipeline.stages.PRPlan.spec.execution.steps.Summary.output.outputVariables.PlanFingerprint>
                   TFC_TOKEN: <+secrets.getValue("ahead-tfc")>
                 command: 'set -euo pipefail
 
@@ -667,74 +684,11 @@ pipeline:
 
                   export RunId="$(python3 -c ''import json; print(json.load(open("/tmp/merged-run.json"))["run_id"])'')"
 
-                  python3 -c ''import json; print(json.load(open("/tmp/merged-run.json"))["summary"])''
+                  export RunStatus="$(python3 -c ''import json; print(json.load(open("/tmp/merged-run.json"))["status"])'')"
+
+                  python3 -c ''import json; d=json.load(open("/tmp/merged-run.json")); print(d["url"], d["status"], d["summary"], sep="\n")''
 
                   rm -f /tmp/merged-run.json'
                 outputVariables:
                 - name: RunId
-  - stage:
-      name: Apply the verified Terraform Cloud run
-      identifier: Apply
-      type: Custom
-      timeout: 5m
-      spec:
-        execution:
-          steps:
-          - step:
-              name: Apply the verified merge run
-              identifier: Confirm
-              type: Http
-              timeout: 2m
-              spec:
-                url: https://app.terraform.io/api/v2/runs/<+pipeline.stages.MergePlan.spec.execution.steps.FindRun.output.outputVariables.RunId>/actions/apply
-                method: POST
-                headers:
-                - key: Authorization
-                  value: Bearer <+secrets.getValue("ahead-tfc")>
-                - key: Content-Type
-                  value: application/vnd.api+json
-                requestBody: '{"comment":"Approved in Harness for the exact request PR"}'
-                assertion: <+httpResponseCode> == 202
-  - stage:
-      name: Wait for Terraform Cloud apply
-      identifier: WaitApply
-      type: IDP
-      timeout: 40m
-      spec:
-        cloneCodebase: false
-        caching:
-          enabled: false
-          paths: []
-        platform:
-          os: Linux
-          arch: Amd64
-        runtime:
-          type: Cloud
-          spec:
-            size: small
-        execution:
-          steps:
-          - step:
-              name: Wait for the selected run to finish
-              identifier: Wait
-              type: Run
-              timeout: 35m
-              spec:
-                shell: Bash
-                envVariables:
-                  RUN_ID: <+pipeline.stages.MergePlan.spec.execution.steps.FindRun.output.outputVariables.RunId>
-                  TFC_TOKEN: <+secrets.getValue("ahead-tfc")>
-                command: |
-                  set -euo pipefail
-                  [[ "$RUN_ID" =~ ^run-[A-Za-z0-9]+$ ]]
-                  for attempt in $(seq 1 180); do
-                    response=$(curl --fail --silent --show-error -H "Authorization: Bearer $TFC_TOKEN" -H 'Accept: application/vnd.api+json' "https://app.terraform.io/api/v2/runs/$RUN_ID")
-                    status=$(printf '%s' "$response" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["attributes"]["status"])')
-                    case "$status" in
-                      applied) echo "Terraform Cloud run $RUN_ID applied successfully"; exit 0 ;;
-                      errored|canceled|discarded|force_canceled) echo "Terraform Cloud run $RUN_ID ended: $status" >&2; exit 1 ;;
-                    esac
-                    sleep 10
-                  done
-                  echo "Timed out waiting for Terraform Cloud run $RUN_ID" >&2
-                  exit 1
+                - name: RunStatus
