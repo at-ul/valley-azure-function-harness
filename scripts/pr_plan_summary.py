@@ -88,14 +88,17 @@ def fetch_summary(pr, sha, github_token, tfc_token):
     ingress = get_json(f"{TFC}/api/v2/configuration-versions/{cv}/ingress-attributes", tfc_token)
     validate_run(run, ingress, pr, sha)
     plan = read_plan(run_id, tfc_token)
-    return f"PR #{pr} | commit {sha} | HCP run {run_id}\n" + summarize(plan)
+    return f"PR {pr} | commit {sha} | HCP run {run_id}\n" + summarize(plan)
 
 
 def compact_summary(result):
     header, summary = result.split("\n", 1)
-    # Harness's Run-step output capture truncates values at whitespace.
-    # Use a visible separator so the complete summary survives the handoff.
-    compact = re.sub(r"\s+", "·", header + " | " + " | ".join(summary.splitlines()))
+    # Harness captures Run outputs as dotenv values. Avoid whitespace and
+    # comment, string, and escape delimiters until the approval renders them.
+    encoded = (header + " | " + " ¦ ".join(summary.splitlines())).translate(
+        str.maketrans({"#": "＃", '"': "＂", "'": "＇", "\\": "＼", "$": "＄", "=": "＝"})
+    )
+    compact = re.sub(r"\s+", "·", encoded)
     if len(compact) > 12000:
         raise ValueError("Plan summary exceeds the approval display limit")
     return compact
@@ -116,7 +119,9 @@ def main():
                 if str(exc) != "HCP status is missing or is not successful" or time.monotonic() >= deadline:
                     raise
                 time.sleep(10)
-        print(compact_summary(result))
+        compact = compact_summary(result)
+        print(result, file=sys.stderr)
+        print(compact)
     except (KeyError, ValueError, TypeError, HTTPError, OSError):
         print("Unable to verify and summarize the exact PR plan; approval must not proceed.", file=sys.stderr)
         return 1

@@ -53,7 +53,9 @@ class PrPlanTests(unittest.TestCase):
     def test_summary_survives_whitespace_delimited_output_capture(self):
         result = helper.compact_summary('PR #10 | commit abc\nCreate: 1\nCREATE module.example.resource["some name"]')
         self.assertFalse(any(char.isspace() for char in result))
-        self.assertIn('CREATE·module.example.resource["some·name"]', result)
+        self.assertNotIn("#", result)
+        self.assertNotIn('"', result)
+        self.assertIn("CREATE·module.example.resource[＂some·name＂]", result)
 
 
 if __name__ == "__main__":

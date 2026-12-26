@@ -478,8 +478,10 @@ pipeline:
               identifier: HarnessPlanApproval
               timeout: 1d
               spec:
-                approvalMessage: 'Review the exact speculative PR plan: <+pipeline.stages.PRPlan.spec.execution.steps.Summary.output.outputVariables.PlanSummary>.
-                  Approval allows the PR to merge to dev and HCP Terraform to plan and apply the resulting dev commit.'
+                approvalMessage: |
+                  Review the exact speculative PR plan.
+                  <+pipeline.stages.PRPlan.spec.execution.steps.Summary.output.outputVariables.PlanSummary.replace("·", " ")>
+                  Approval merges the pull request to dev. HCP Terraform then plans and applies the dev commit.
                 includePipelineExecutionHistory: true
                 approvers:
                   userGroups:
