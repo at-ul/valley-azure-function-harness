@@ -305,7 +305,7 @@ spec:
     name: Run the Azure Function provisioning pipeline
     action: trigger:harness-custom-pipeline
     input:
-      url: https://app.harness.io/ng/account/0Z0vv0uwRoax_oZ62jBFfg/module/idp-admin/orgs/Valley_Bank/projects/ValleyBankInfra/pipelines/Provision_Azure_Function_TFC/pipeline-studio/?storeType=REMOTE&connectorRef=Valley_GitHub_At_Ul&repoName=valley-azure-function-harness&branch=feat%2Fharness-tfc-approval
+      url: https://app.harness.io/ng/account/0Z0vv0uwRoax_oZ62jBFfg/module/idp-admin/orgs/Valley_Bank/projects/ValleyBankInfra/pipelines/Provision_Azure_Function_TFC/pipeline-studio/?storeType=REMOTE&connectorRef=Valley_GitHub_At_Ul&repoName=valley-azure-function-harness&branch=fix%2Fidp-live-snapshot
       apikey: ${{ parameters.token }}
       showOutputVariables: true
       inputset:
@@ -326,7 +326,7 @@ spec:
         blob_access: ${{ parameters.blob_access }}
         cosmos_access: ${{ parameters.cosmos_access }}
 metadata:
-  description: Generate a request-specific Terraform file from live Azure selections, then run a Terraform Cloud plan, a Harness approval, and apply in the same pipeline. Development only.
+  description: Generate Terraform from live Azure selections and open a GitHub pull request. Review the HCP Terraform plan in Harness. Approval merges the PR to dev, where HCP Terraform plans and applies automatically.
   tags:
   - azure
   - terraform
